@@ -29,22 +29,22 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
-private var C_BG = Color.parseColor("#070B14")
-private var C_PANEL = Color.parseColor("#0B1424")
-private var C_LINE = Color.parseColor("#1B2A44")
-private var C_CYAN = Color.parseColor("#22D3EE")
-private val C_TEXT = Color.parseColor("#E6F4FF")
-private var C_SOFT = Color.parseColor("#9FB6D6")
-private var C_MUTED = Color.parseColor("#4B6A93")
-private val C_GREEN = Color.parseColor("#4ADE80")
-private val C_GREENBG = Color.parseColor("#08180F")
-private val C_RED = Color.parseColor("#F43F5E")
-private val C_AMBER = Color.parseColor("#FBBF24")
-private val C_REDBG = Color.parseColor("#12060B")
+internal var C_BG = Color.parseColor("#070B14")
+internal var C_PANEL = Color.parseColor("#0B1424")
+internal var C_LINE = Color.parseColor("#1B2A44")
+internal var C_CYAN = Color.parseColor("#22D3EE")
+internal val C_TEXT = Color.parseColor("#E6F4FF")
+internal var C_SOFT = Color.parseColor("#9FB6D6")
+internal var C_MUTED = Color.parseColor("#4B6A93")
+internal val C_GREEN = Color.parseColor("#4ADE80")
+internal val C_GREENBG = Color.parseColor("#08180F")
+internal val C_RED = Color.parseColor("#F43F5E")
+internal val C_AMBER = Color.parseColor("#FBBF24")
+internal val C_REDBG = Color.parseColor("#12060B")
 
 class MainActivity : Activity() {
 
-    private val h = Handler(Looper.getMainLooper())
+    internal val h = Handler(Looper.getMainLooper())
     private var pending: (() -> Unit)? = null
 
     private lateinit var subLabel: TextView
@@ -66,10 +66,10 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- small helpers
 
-    private fun dp(x: Int): Int = (x * resources.displayMetrics.density).toInt()
-    private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
+    internal fun dp(x: Int): Int = (x * resources.displayMetrics.density).toInt()
+    internal fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
 
-    private fun box(fill: Int, stroke: Int, radius: Int, dashed: Boolean = false): GradientDrawable {
+    internal fun box(fill: Int, stroke: Int, radius: Int, dashed: Boolean = false): GradientDrawable {
         val g = GradientDrawable()
         g.setColor(fill)
         g.cornerRadius = dp(radius).toFloat()
@@ -77,7 +77,7 @@ class MainActivity : Activity() {
         return g
     }
 
-    private fun mono(t: String, size: Float, color: Int): TextView {
+    internal fun mono(t: String, size: Float, color: Int): TextView {
         val v = TextView(this)
         v.text = t
         v.textSize = size
@@ -86,7 +86,7 @@ class MainActivity : Activity() {
         return v
     }
 
-    private fun ghost(t: String, color: Int, fill: Int = Color.TRANSPARENT, textColor: Int = color, f: () -> Unit): TextView {
+    internal fun ghost(t: String, color: Int, fill: Int = Color.TRANSPARENT, textColor: Int = color, f: () -> Unit): TextView {
         val v = mono(t, 12f, textColor)
         v.gravity = Gravity.CENTER
         v.setPadding(dp(8), dp(12), dp(8), dp(12))
@@ -103,13 +103,13 @@ class MainActivity : Activity() {
         return v
     }
 
-    private fun addW(row: LinearLayout, v: View, first: Boolean = false) {
+    internal fun addW(row: LinearLayout, v: View, first: Boolean = false) {
         val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         if (!first) lp.leftMargin = dp(8)
         row.addView(v, lp)
     }
 
-    private fun lp(top: Int = 0): LinearLayout.LayoutParams {
+    internal fun lp(top: Int = 0): LinearLayout.LayoutParams {
         val l = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         l.topMargin = dp(top)
         return l
@@ -124,7 +124,7 @@ class MainActivity : Activity() {
         return r
     }
 
-    private fun dialog(): AlertDialog.Builder = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+    internal fun dialog(): AlertDialog.Builder = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
 
     // ---------------------------------------------------------------- screen
 
@@ -198,7 +198,7 @@ class MainActivity : Activity() {
         addW(alertRow, ghost("OPEN MAP", C_RED, Color.TRANSPARENT, Color.parseColor("#FFE4EA")) {
             val a = GuardService.alarmAddr
             val d = Store.devices(this).firstOrNull { it.addr == a }
-            if (d != null) openMap(d)
+            if (d != null) showMap(d)
         })
         alertBox.addView(alertRow, lp(14))
         root.addView(alertBox, lp(16))
@@ -269,6 +269,8 @@ class MainActivity : Activity() {
         root.addView(moveDesc)
         styleMove()
 
+        addAlarmSettings(root)
+
         // phone setup
         root.addView(mono("PHONE SETUP", 11f, C_MUTED), lp(28))
         val tip = TextView(this)
@@ -307,9 +309,16 @@ class MainActivity : Activity() {
     }
 
     private fun testAlarm() {
-        Siren.start(this)
-        toast("Playing the siren for 5 seconds. If you hear nothing, raise the Alarm volume and check Do Not Disturb.")
-        h.postDelayed({ if (GuardService.alarmName == null) Siren.stop() }, 5000)
+        val sound = Store.sound(this)
+        val name = Store.devices(this).firstOrNull()?.name ?: "your device"
+        if (sound != 3) Siren.start(this, sound) else Siren.maxVolume(this)
+        toast("Testing your alarm. If you hear nothing, raise the Alarm volume and check Do Not Disturb.")
+        h.postDelayed({
+            if (GuardService.alarmName == null) {
+                Siren.stop()
+                if (Store.voiceOn(this)) VoiceTest.speak(this, Store.message(this, name))
+            }
+        }, if (sound == 3) 0L else 4000L)
     }
 
     private fun styleMove() {
@@ -332,9 +341,9 @@ class MainActivity : Activity() {
         saverBtn.setTextColor(col)
         saverBtn.background = box(if (on) C_GREENBG else Color.TRANSPARENT, col, 10)
         saverDesc.text = if (on) {
-            "Long battery life. Checks every 5 seconds and alarms after 45 seconds away. Recommended."
+            "Long battery life. Checks every 5 seconds. Recommended."
         } else {
-            "Fastest and most accurate. Keeps the phone awake with the screen off and alarms after 30 seconds. Uses more battery."
+            "Fastest and most accurate. Keeps the phone awake with the screen off. Uses more battery."
         }
     }
 
@@ -354,7 +363,7 @@ class MainActivity : Activity() {
             "6  LAST SEEN" to "Opens your maps app at the place where your phone last had the device in range.",
             "7  KEEP IT RUNNING" to "Tap ALLOW BACKGROUND, then follow the Samsung or Pixel tip under PHONE SETUP. " +
                 "Without it, your phone may stop the app when the screen is off.",
-            "BATTERY SAVER" to "ON (default): long battery life, checks every 5 seconds, alarm after 45 seconds away. " +
+            "BATTERY SAVER" to "ON (default): long battery life, checks every 5 seconds. " +
                 "OFF: faster and more accurate, but keeps the phone awake and uses more battery.\n" +
                 "Each card shows LAST ALARM with the time and the reason, which helps if an alarm seems wrong.",
             "ANY DEVICE" to "Find my Father works with any Bluetooth device: watches, bands, earbuds, trackers, speakers. " +
@@ -369,6 +378,14 @@ class MainActivity : Activity() {
                 "Do Not Disturb or a very low Alarm volume can still mute it.",
             "ALARM STATUS" to "Each card says why the alarm is not ringing yet: NOT ARMED (the device must be seen connected first), " +
                 "ARMED, LEAVING (countdown), or WAITING (movement check is on and you have not moved 10 m).",
+            "ALARM DELAY AND SOUND" to "Choose how long a device must be gone before the alarm rings: 5, 10, 15 or a custom number of seconds. " +
+                "Pick the siren style, or voice only.",
+            "VOICE MESSAGE" to "The phone's voice says your message, for example \"Your father is away\", between siren bursts. " +
+                "Pick a ready message or write your own. Use TEST VOICE to hear it.",
+            "MAP" to "SHOW ON MAP opens a map inside the app with the spot where your phone last had the device in range, " +
+                "and how far you are from it. You can also open it in your maps app or start navigation.",
+            "HEALTH METRICS" to "Shows live heart rate and battery for devices that share them over Bluetooth, such as chest straps and many bands. " +
+                "Most smartwatches only share through their own app.",
             "GOOD TO KNOW" to "Distances are rough, walls and pockets change the signal. " +
                 "Keep Bluetooth and Location switched on."
         )
@@ -592,13 +609,14 @@ class MainActivity : Activity() {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         addW(row, ghost("LOCATE", C_CYAN) { finder(d) }, true)
-        addW(row, ghost("LAST SEEN", C_LINE, Color.TRANSPARENT, C_SOFT) { openMap(d) })
+        addW(row, ghost("SHOW ON MAP", C_GREEN, Color.TRANSPARENT, C_GREEN) { showMap(d) })
         addW(row, ghost("REMOVE", C_LINE, Color.TRANSPARENT, C_RED) {
             Store.saveDevices(this, Store.devices(this).filter { it.addr != d.addr })
             if (Store.enabled(this)) GuardService.start(this)
             refresh()
         })
         c.addView(row)
+        c.addView(ghost("HEALTH METRICS", C_RED, Color.TRANSPARENT, C_SOFT) { showHealth(d) }, lp(8))
         val gps = ghost("WATCH GPS: FIND ON MAKER APP", C_LINE, Color.TRANSPARENT, C_SOFT) { findOnMaker(d) }
         c.addView(gps, lp(8))
         return c
@@ -671,7 +689,7 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun openMap(d: Dev) {
+    internal fun openMap(d: Dev) {
         val ls = Store.lastSeen(this, d.addr)
         if (ls == null) {
             toast("No location saved yet. It saves while the device is in range of your phone.")

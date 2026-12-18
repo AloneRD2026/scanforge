@@ -25,6 +25,9 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.Locale
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -99,8 +102,8 @@ class GuardService : Service() {
     private var moveCheck = false
     private lateinit var lm: LocationManager
 
-    private val tickMs: Long get() = if (saver) 5000L else 2000L
-    private val graceMs: Long get() = if (saver) 45000L else 30000L
+    private var graceMs = 15000L
+    private val tickMs: Long get() = if (saver && graceMs >= 15000L) 5000L else 2000L
     private val nearMs: Long get() = if (saver) 15000L else 8000L
     private val goneMs: Long get() = if (saver) 20000L else 10000L
 
@@ -132,6 +135,7 @@ class GuardService : Service() {
         } else {
             registerReceiver(acl, f)
         }
+        initTts()
         lastTickAt = SystemClock.elapsedRealtime()
         h.postDelayed(tick, tickMs)
     }
@@ -146,6 +150,7 @@ class GuardService : Service() {
         states.keys.retainAll(devs.map { it.addr }.toSet())
         saver = Store.saver(this)
         moveCheck = Store.moveCheck(this)
+        graceMs = Store.delaySec(this) * 1000L
         applyPower()
         startScan()
         startLocation()
@@ -161,6 +166,7 @@ class GuardService : Service() {
         try { if (wl?.isHeld == true) wl?.release() } catch (e: Exception) {}
         wl = null
         stopAlarm()
+        try { tts?.shutdown() } catch (e: Exception) {}
         super.onDestroy()
     }
 
@@ -439,7 +445,7 @@ class GuardService : Service() {
         alarmAddr = d.addr
         Store.setLastAlarm(this, d.addr, System.currentTimeMillis(), reason)
         Store.addLog(this, d.name, "ALARM: " + reason)
-        startAlarm()
+        startAlarm(d.name)
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
@@ -460,23 +466,102 @@ class GuardService : Service() {
     }
 
     private val autoStop = Runnable { stopAlarm() }
+    private val cycle = Runnable { runCycle() }
+    private val speakStep = Runnable {
+        if (alarmActive) {
+            Siren.stop()
+            speakNow()
+        }
+    }
 
-    private fun startAlarm() {
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var alarmActive = false
+    private var alarmDevName = ""
+
+    private fun initTts() {
+        try {
+            tts = TextToSpeech(applicationContext) { status ->
+                ttsReady = status == TextToSpeech.SUCCESS
+                if (ttsReady) {
+                    try {
+                        tts?.setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        tts?.setLanguage(Locale.getDefault())
+                    } catch (e: Exception) {
+                    }
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
+                        override fun onDone(utteranceId: String?) { h.post { afterSpeech() } }
+                        override fun onError(utteranceId: String?) { h.post { afterSpeech() } }
+                    })
+                }
+            }
+        } catch (e: Exception) {
+            ttsReady = false
+        }
+    }
+
+    /** Siren and voice take turns: siren for 5 seconds, then the spoken message, again and again. */
+    private fun startAlarm(name: String) {
         stopSound()
-        Siren.start(this)
+        alarmActive = true
+        alarmDevName = name
         try {
             vib = getSystemService(Vibrator::class.java)
             vib?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 700, 400), 0))
         } catch (e: Exception) {}
         h.removeCallbacks(autoStop)
-        h.postDelayed(autoStop, 60000)
+        h.postDelayed(autoStop, 90000)
+        runCycle()
+    }
+
+    private fun runCycle() {
+        if (!alarmActive) return
+        val sound = Store.sound(this)
+        val voice = Store.voiceOn(this) && ttsReady
+        if (!voice) {
+            Siren.start(this, if (sound == 3) 0 else sound)
+            return
+        }
+        if (sound == 3) {
+            speakNow()
+            return
+        }
+        Siren.start(this, sound)
+        h.removeCallbacks(speakStep)
+        h.postDelayed(speakStep, 5000)
+    }
+
+    private fun speakNow() {
+        try {
+            Siren.maxVolume(this)
+            val p = Bundle()
+            p.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_ALARM)
+            tts?.speak(Store.message(this, alarmDevName), TextToSpeech.QUEUE_FLUSH, p, "msg")
+            h.removeCallbacks(cycle)
+            h.postDelayed(cycle, 10000) // safety net if the voice never reports it finished
+        } catch (e: Exception) {
+            afterSpeech()
+        }
+    }
+
+    private fun afterSpeech() {
+        if (!alarmActive) return
+        h.removeCallbacks(cycle)
+        h.postDelayed(cycle, 600)
     }
 
     private fun stopSound() {
+        alarmActive = false
+        h.removeCallbacks(cycle)
+        h.removeCallbacks(speakStep)
         Siren.stop()
-        try { player?.stop() } catch (e: Exception) {}
-        try { player?.release() } catch (e: Exception) {}
-        player = null
+        try { tts?.stop() } catch (e: Exception) {}
         try { vib?.cancel() } catch (e: Exception) {}
     }
 

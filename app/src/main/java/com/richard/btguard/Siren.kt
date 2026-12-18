@@ -8,7 +8,10 @@ import android.media.AudioTrack
 import kotlin.math.PI
 import kotlin.math.sin
 
-/** A siren the app makes itself, so it never depends on the phone's ringtone files or sound settings. */
+/**
+ * A siren the app makes itself, so it never depends on the phone's ringtone files.
+ * mode 0 = wail, 1 = fast siren, 2 = beep beep.
+ */
 object Siren {
     private var track: AudioTrack? = null
     private var thread: Thread? = null
@@ -16,14 +19,18 @@ object Siren {
     @Volatile
     private var running = false
 
-    @Synchronized
-    fun start(c: Context) {
-        stop()
+    fun maxVolume(c: Context) {
         try {
             val am = c.getSystemService(AudioManager::class.java)
             am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
         } catch (e: Exception) {
         }
+    }
+
+    @Synchronized
+    fun start(c: Context, mode: Int = 0) {
+        stop()
+        maxVolume(c)
         try {
             val rate = 22050
             val minBuf = AudioTrack.getMinBufferSize(
@@ -57,12 +64,19 @@ object Siren {
                     while (running) {
                         for (i in buf.indices) {
                             val sec = n / rate.toDouble()
-                            val sweep = (sec % 1.2) / 1.2
-                            val tri = if (sweep < 0.5) sweep * 2 else (1 - sweep) * 2
-                            val f = 600.0 + 900.0 * tri
-                            phase += 2 * PI * f / rate
+                            var v: Double
+                            if (mode == 2) {
+                                phase += 2 * PI * 1000.0 / rate
+                                v = if ((sec % 0.5) < 0.25) sin(phase) else 0.0
+                            } else {
+                                val period = if (mode == 1) 0.35 else 1.2
+                                val sweep = (sec % period) / period
+                                val tri = if (mode == 1) sweep else if (sweep < 0.5) sweep * 2 else (1 - sweep) * 2
+                                val f = if (mode == 1) 700.0 + 1000.0 * tri else 600.0 + 900.0 * tri
+                                phase += 2 * PI * f / rate
+                                v = (sin(phase) + 0.5 * sin(2 * phase)) / 1.5
+                            }
                             if (phase > 2 * PI) phase -= 2 * PI
-                            val v = (sin(phase) + 0.5 * sin(2 * phase)) / 1.5
                             buf[i] = (v * 32000).toInt().toShort()
                             n++
                         }

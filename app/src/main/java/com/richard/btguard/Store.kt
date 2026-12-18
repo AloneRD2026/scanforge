@@ -52,6 +52,48 @@ object Store {
         return Pair(t, p[1])
     }
 
+    /** Seconds a device must be gone before the alarm rings. */
+    fun delaySec(c: Context): Int = sp(c).getInt("delay", 15)
+
+    fun setDelaySec(c: Context, v: Int) {
+        sp(c).edit().putInt("delay", v).apply()
+    }
+
+    /** 0 = siren wail, 1 = fast siren, 2 = beep beep, 3 = voice only */
+    fun sound(c: Context): Int = sp(c).getInt("sound", 0)
+
+    fun setSound(c: Context, v: Int) {
+        sp(c).edit().putInt("sound", v).apply()
+    }
+
+    fun voiceOn(c: Context): Boolean = sp(c).getBoolean("voice", true)
+
+    fun setVoiceOn(c: Context, v: Boolean) {
+        sp(c).edit().putBoolean("voice", v).apply()
+    }
+
+    /** 0 = "Your father is away", 1 = "You left {name} behind", 2 = custom text */
+    fun msgIndex(c: Context): Int = sp(c).getInt("msg", 0)
+
+    fun setMsgIndex(c: Context, v: Int) {
+        sp(c).edit().putInt("msg", v).apply()
+    }
+
+    fun customMsg(c: Context): String = sp(c).getString("custommsg", "Your father is away") ?: "Your father is away"
+
+    fun setCustomMsg(c: Context, v: String) {
+        sp(c).edit().putString("custommsg", v).apply()
+    }
+
+    fun message(c: Context, name: String): String {
+        val raw = when (msgIndex(c)) {
+            0 -> "Your father is away"
+            1 -> "You left {name} behind"
+            else -> customMsg(c)
+        }
+        return raw.replace("{name}", name)
+    }
+
     /** Movement check is OFF by default so an alarm rings as soon as the delay has passed. */
     fun moveCheck(c: Context): Boolean = sp(c).getBoolean("movecheck", false)
 
