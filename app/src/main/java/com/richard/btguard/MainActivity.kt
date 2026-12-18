@@ -147,10 +147,10 @@ class MainActivity : Activity() {
         head.gravity = Gravity.CENTER_VERTICAL
         val left = LinearLayout(this)
         left.orientation = LinearLayout.VERTICAL
-        subLabel = mono("BT GUARD // STANDBY", 11f, C_MUTED)
+        subLabel = mono("FIND MY FATHER // STANDBY", 11f, C_MUTED)
         left.addView(subLabel)
         val title = TextView(this)
-        title.text = "Sentinel"
+        title.text = "Find my Father"
         title.textSize = 27f
         title.setTextColor(C_TEXT)
         left.addView(title)
@@ -321,7 +321,7 @@ class MainActivity : Activity() {
             "BATTERY SAVER" to "ON (default): long battery life, checks every 5 seconds, alarm after 45 seconds away. " +
                 "OFF: faster and more accurate, but keeps the phone awake and uses more battery.\n" +
                 "Each card shows LAST ALARM with the time and the reason, which helps if an alarm seems wrong.",
-            "ANY DEVICE" to "BT Guard works with any Bluetooth device: watches, bands, earbuds, trackers, speakers. " +
+            "ANY DEVICE" to "Find my Father works with any Bluetooth device: watches, bands, earbuds, trackers, speakers. " +
                 "Pick it in + ADD DEVICE. Unnamed devices show up only when they are very close.",
             "CONNECTION REPORT" to "Lists every connect, disconnect and alarm with its time, and counts today's disconnects. " +
                 "Tap Share to send it, or Clear to start fresh.",
@@ -346,7 +346,7 @@ class MainActivity : Activity() {
         }
         val sv = ScrollView(this)
         sv.addView(body)
-        dialog().setTitle("How to use BT Guard").setView(sv).setPositiveButton("Got it", null).show()
+        dialog().setTitle("How to use Find my Father").setView(sv).setPositiveButton("Got it", null).show()
     }
 
     private val ticker = object : Runnable {
@@ -386,9 +386,9 @@ class MainActivity : Activity() {
         val m = Build.MANUFACTURER.lowercase()
         return if (m.contains("samsung")) {
             "Samsung: open Settings > Battery and device care > Battery > Background usage limits > " +
-                "Never sleeping apps, and add BT Guard. Also switch off \"Put unused apps to sleep\"."
+                "Never sleeping apps, and add Find my Father. Also switch off \"Put unused apps to sleep\"."
         } else if (m.contains("google")) {
-            "Pixel: open Settings > Apps > BT Guard > App battery usage and choose Unrestricted. " +
+            "Pixel: open Settings > Apps > Find my Father > App battery usage and choose Unrestricted. " +
                 "Allow Nearby devices and Location when asked."
         } else {
             "Set this app's battery use to Unrestricted, and allow Autostart if your phone has that option."
@@ -403,7 +403,7 @@ class MainActivity : Activity() {
         val pc = if (running) C_CYAN else C_MUTED
         pill.setTextColor(pc)
         pill.background = box(Color.TRANSPARENT, pc, 18)
-        subLabel.text = if (running) "BT GUARD // ONLINE" else "BT GUARD // STANDBY"
+        subLabel.text = if (running) "FIND MY FATHER // ONLINE" else "FIND MY FATHER // STANDBY"
 
         val now = SystemClock.elapsedRealtime()
         val dots = ArrayList<RadarDot>()
@@ -588,7 +588,7 @@ class MainActivity : Activity() {
             t.setPadding(0, dp(12), 0, 0)
             body.addView(t)
         }
-        val share = StringBuilder("BT Guard connection report\n")
+        val share = StringBuilder("Find my Father connection report\n")
         for (e in logs.take(150)) {
             val time = android.text.format.DateFormat.format("MMM d  HH:mm:ss", e.first).toString()
             val col = if (e.third == "CONNECTED") C_GREEN else if (e.third == "DISCONNECTED") C_RED else C_AMBER
@@ -795,7 +795,7 @@ class MainActivity : Activity() {
         if (ok) {
             pending?.invoke()
         } else {
-            toast("Allow Nearby devices and Location, or BT Guard cannot work.")
+            toast("Allow Nearby devices and Location, or Find my Father cannot work.")
         }
         pending = null
     }

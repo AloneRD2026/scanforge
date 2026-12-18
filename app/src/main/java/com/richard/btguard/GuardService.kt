@@ -180,7 +180,7 @@ class GuardService : Service() {
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
         val n = Notification.Builder(this, CH_ONGOING)
-            .setContentTitle("BT Guard is watching your devices")
+            .setContentTitle("Find my Father is watching your devices")
             .setContentText("Tap to open")
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentIntent(open)
@@ -400,7 +400,7 @@ class GuardService : Service() {
             val n = Notification.Builder(this, CH_STATUS)
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                 .setContentTitle(d.name + " connected")
-                .setContentText("Connected successfully. BT Guard is protecting it.")
+                .setContentText("Connected successfully. Find my Father is protecting it.")
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .setTimeoutAfter(20000)
