@@ -139,6 +139,14 @@ class MainActivity : Activity() {
         pill = mono("OFFLINE", 12f, C_MUTED)
         pill.setPadding(dp(14), dp(8), dp(14), dp(8))
         pill.setOnClickListener { toggle() }
+        val helpBtn = mono("?", 15f, C_SOFT)
+        helpBtn.gravity = Gravity.CENTER
+        helpBtn.setPadding(dp(14), dp(8), dp(14), dp(8))
+        helpBtn.background = box(Color.TRANSPARENT, C_LINE, 18)
+        helpBtn.setOnClickListener { showHelp() }
+        val helpLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        helpLp.rightMargin = dp(8)
+        head.addView(helpBtn, helpLp)
         head.addView(pill)
         root.addView(head)
 
@@ -216,6 +224,47 @@ class MainActivity : Activity() {
         sv.setBackgroundColor(C_BG)
         sv.addView(root)
         setContentView(sv)
+
+        if (!Store.helpSeen(this)) {
+            Store.setHelpSeen(this)
+            h.postDelayed({ if (!isFinishing) showHelp() }, 600)
+        }
+    }
+
+    private fun showHelp() {
+        val steps = arrayOf(
+            "1  ADD YOUR DEVICE" to "Pair your watch or tracker in your phone's Bluetooth settings first. " +
+                "Then tap + ADD DEVICE and choose the one marked \"paired, recommended\".",
+            "2  CHOOSE THE ALERT" to "LINK: alarm when the device disconnects, usually around 10 m. Best for watches " +
+                "that are connected to their own app.\n2 M / 5 M / 12 M: alarm by signal strength. " +
+                "Only works if the device shows up in scans. A connected watch often hides its signal.",
+            "3  ARM IT" to "Tap OFFLINE so it shows ARMED. A green card means the device is connected. " +
+                "The alarm only fires after the device was confirmed near you, so there are no false alarms at start.",
+            "4  WHEN THE ALARM RINGS" to "You left something behind. SILENCE stops the sound. " +
+                "OPEN MAP shows where the device was last with you.",
+            "5  LOCATE" to "Tap LOCATE and walk around. The radar shows a rough distance and the beeps get " +
+                "faster as you get closer.",
+            "6  LAST SEEN" to "Opens your maps app at the place where your phone last had the device in range.",
+            "7  KEEP IT RUNNING" to "Tap ALLOW BACKGROUND, then follow the Samsung or Pixel tip under PHONE SETUP. " +
+                "Without it, your phone may stop the app when the screen is off.",
+            "GOOD TO KNOW" to "Distances are rough, walls and pockets change the signal. " +
+                "Keep Bluetooth and Location switched on."
+        )
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.VERTICAL
+        body.setPadding(dp(20), dp(12), dp(20), dp(8))
+        for ((head, text) in steps) {
+            body.addView(mono(head, 11f, C_CYAN), lp(14))
+            val t = TextView(this)
+            t.text = text
+            t.textSize = 14f
+            t.setTextColor(C_SOFT)
+            t.setPadding(0, dp(3), 0, 0)
+            body.addView(t)
+        }
+        val sv = ScrollView(this)
+        sv.addView(body)
+        dialog().setTitle("How to use BT Guard").setView(sv).setPositiveButton("Got it", null).show()
     }
 
     private val ticker = object : Runnable {

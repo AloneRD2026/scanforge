@@ -32,6 +32,12 @@ object Store {
         sp(c).edit().putBoolean("on", v).apply()
     }
 
+    fun helpSeen(c: Context): Boolean = sp(c).getBoolean("help_seen", false)
+
+    fun setHelpSeen(c: Context) {
+        sp(c).edit().putBoolean("help_seen", true).apply()
+    }
+
     fun setLastSeen(c: Context, addr: String, lat: Double, lon: Double, time: Long) {
         sp(c).edit().putString("ls_$addr", "$lat,$lon,$time").apply()
     }
