@@ -29,16 +29,17 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
-private val C_BG = Color.parseColor("#070B14")
-private val C_PANEL = Color.parseColor("#0B1424")
-private val C_LINE = Color.parseColor("#1B2A44")
-private val C_CYAN = Color.parseColor("#22D3EE")
+private var C_BG = Color.parseColor("#070B14")
+private var C_PANEL = Color.parseColor("#0B1424")
+private var C_LINE = Color.parseColor("#1B2A44")
+private var C_CYAN = Color.parseColor("#22D3EE")
 private val C_TEXT = Color.parseColor("#E6F4FF")
-private val C_SOFT = Color.parseColor("#9FB6D6")
-private val C_MUTED = Color.parseColor("#4B6A93")
+private var C_SOFT = Color.parseColor("#9FB6D6")
+private var C_MUTED = Color.parseColor("#4B6A93")
 private val C_GREEN = Color.parseColor("#4ADE80")
 private val C_GREENBG = Color.parseColor("#08180F")
 private val C_RED = Color.parseColor("#F43F5E")
+private val C_AMBER = Color.parseColor("#FBBF24")
 private val C_REDBG = Color.parseColor("#12060B")
 
 class MainActivity : Activity() {
@@ -111,12 +112,28 @@ class MainActivity : Activity() {
         return l
     }
 
+    private fun themedRadar(): RadarView {
+        val r = RadarView(this)
+        r.accent = C_CYAN
+        r.muted = C_MUTED
+        r.lineC = C_LINE
+        r.faint = Themes.of(Store.theme(this)).faint
+        return r
+    }
+
     private fun dialog(): AlertDialog.Builder = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
 
     // ---------------------------------------------------------------- screen
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val pal = Themes.of(Store.theme(this))
+        C_BG = pal.bg
+        C_PANEL = pal.panel
+        C_LINE = pal.line
+        C_CYAN = pal.accent
+        C_SOFT = pal.soft
+        C_MUTED = pal.muted
         window.statusBarColor = C_BG
         window.navigationBarColor = C_BG
 
@@ -184,7 +201,7 @@ class MainActivity : Activity() {
         root.addView(alertBox, lp(16))
 
         // radar
-        radar = RadarView(this)
+        radar = themedRadar()
         root.addView(radar, lp(8))
 
         // devices
@@ -196,6 +213,29 @@ class MainActivity : Activity() {
         add.background = box(Color.TRANSPARENT, C_MUTED, 12, true)
         root.addView(add, lp(14))
         root.addView(ghost("HOW TO USE / HELP", C_CYAN) { showHelp() }, lp(10))
+
+        root.addView(ghost("CONNECTION REPORT", C_CYAN) { showReport() }, lp(10))
+
+        // theme
+        root.addView(mono("THEME", 11f, C_MUTED), lp(28))
+        val curTheme = Store.theme(this)
+        val themeRow1 = LinearLayout(this)
+        themeRow1.orientation = LinearLayout.HORIZONTAL
+        val themeRow2 = LinearLayout(this)
+        themeRow2.orientation = LinearLayout.HORIZONTAL
+        for ((i, p) in Themes.ALL.withIndex()) {
+            val chip = mono((if (i == curTheme) "* " else "") + p.name, 12f, p.accent)
+            chip.gravity = Gravity.CENTER
+            chip.setPadding(dp(4), dp(13), dp(4), dp(13))
+            chip.background = box(if (i == curTheme) p.panel else Color.TRANSPARENT, p.accent, 10)
+            chip.setOnClickListener {
+                Store.setTheme(this, i)
+                recreate()
+            }
+            addW(if (i < 3) themeRow1 else themeRow2, chip, i % 3 == 0)
+        }
+        root.addView(themeRow1, lp(8))
+        root.addView(themeRow2, lp(8))
 
         // battery
         root.addView(mono("POWER", 11f, C_MUTED), lp(28))
@@ -281,6 +321,14 @@ class MainActivity : Activity() {
             "BATTERY SAVER" to "ON (default): long battery life, checks every 5 seconds, alarm after 45 seconds away. " +
                 "OFF: faster and more accurate, but keeps the phone awake and uses more battery.\n" +
                 "Each card shows LAST ALARM with the time and the reason, which helps if an alarm seems wrong.",
+            "ANY DEVICE" to "BT Guard works with any Bluetooth device: watches, bands, earbuds, trackers, speakers. " +
+                "Pick it in + ADD DEVICE. Unnamed devices show up only when they are very close.",
+            "CONNECTION REPORT" to "Lists every connect, disconnect and alarm with its time, and counts today's disconnects. " +
+                "Tap Share to send it, or Clear to start fresh.",
+            "THEME" to "Choose CYBER, MATRIX, PLASMA, SOLAR or MAGENTA. The app restarts its screen to apply it.",
+            "WATCH GPS" to "A Bluetooth app cannot read a watch's own GPS. The button opens Google Find Hub or Samsung SmartThings Find, " +
+                "which can show the watch's GPS location if it has GPS or LTE and is set up there. " +
+                "LAST SEEN always works: it shows where your phone was when it last had the device.",
             "GOOD TO KNOW" to "Distances are rough, walls and pockets change the signal. " +
                 "Keep Bluetooth and Location switched on."
         )
@@ -498,7 +546,76 @@ class MainActivity : Activity() {
             refresh()
         })
         c.addView(row)
+        val gps = ghost("WATCH GPS: FIND ON MAKER APP", C_LINE, Color.TRANSPARENT, C_SOFT) { findOnMaker(d) }
+        c.addView(gps, lp(8))
         return c
+    }
+
+    private fun findOnMaker(d: Dev) {
+        val n = d.name.lowercase()
+        val url = if (n.contains("galaxy") || n.contains("samsung")) {
+            "https://smartthingsfind.samsung.com"
+        } else {
+            "https://www.google.com/android/find/"
+        }
+        toast("Opening your watch maker's Find service. It shows the watch's own GPS if the watch has GPS or LTE and is set up there.")
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            toast("No browser found")
+        }
+    }
+
+    private fun showReport() {
+        val logs = Store.logs(this)
+        val cal = java.util.Calendar.getInstance()
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+        cal.set(java.util.Calendar.MINUTE, 0)
+        cal.set(java.util.Calendar.SECOND, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        val dayStart = cal.timeInMillis
+        val today = logs.count { it.first >= dayStart && it.third == "DISCONNECTED" }
+
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.VERTICAL
+        body.setPadding(dp(20), dp(12), dp(20), dp(8))
+        body.addView(mono("DISCONNECTS TODAY: " + today, 12f, C_CYAN))
+        if (logs.isEmpty()) {
+            val t = TextView(this)
+            t.text = "No events yet. Every connection, disconnection and alarm will be listed here with its time."
+            t.textSize = 14f
+            t.setTextColor(C_SOFT)
+            t.setPadding(0, dp(12), 0, 0)
+            body.addView(t)
+        }
+        val share = StringBuilder("BT Guard connection report\n")
+        for (e in logs.take(150)) {
+            val time = android.text.format.DateFormat.format("MMM d  HH:mm:ss", e.first).toString()
+            val col = if (e.third == "CONNECTED") C_GREEN else if (e.third == "DISCONNECTED") C_RED else C_AMBER
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.VERTICAL
+            row.addView(mono(time, 11f, C_MUTED))
+            row.addView(mono(e.second.uppercase() + "  " + e.third, 13f, col))
+            body.addView(row, lp(10))
+            share.append(time).append("  ").append(e.second).append("  ").append(e.third).append("\n")
+        }
+        val sv = ScrollView(this)
+        sv.addView(body)
+        dialog()
+            .setTitle("Connection report")
+            .setView(sv)
+            .setPositiveButton("Share") { _, _ ->
+                val send = Intent(Intent.ACTION_SEND)
+                send.type = "text/plain"
+                send.putExtra(Intent.EXTRA_TEXT, share.toString())
+                startActivity(Intent.createChooser(send, "Share report"))
+            }
+            .setNeutralButton("Clear") { _, _ ->
+                Store.clearLogs(this)
+                toast("Report cleared")
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun openMap(d: Dev) {
@@ -537,11 +654,12 @@ class MainActivity : Activity() {
         val sc = ad.bluetoothLeScanner
         val cb = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val n = try {
+                val named = try {
                     result.scanRecord?.deviceName ?: result.device.name
                 } catch (e: SecurityException) {
                     null
                 }
+                val n = named ?: if (result.rssi >= -60) "Unnamed device" else null
                 if (n != null && !found.containsKey(result.device.address)) found[result.device.address] = n
             }
         }
@@ -597,7 +715,7 @@ class MainActivity : Activity() {
         val body = LinearLayout(this)
         body.orientation = LinearLayout.VERTICAL
         body.setPadding(dp(8), dp(8), dp(8), dp(8))
-        val fr = RadarView(this)
+        val fr = themedRadar()
         body.addView(fr, lp())
         val tv = mono("", 13f, C_TEXT)
         tv.gravity = Gravity.CENTER

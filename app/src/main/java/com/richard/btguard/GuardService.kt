@@ -81,6 +81,7 @@ class GuardService : Service() {
     }
 
     private val states = HashMap<String, St>()
+    private val logged = HashMap<String, Boolean>()
     private val lastSave = HashMap<String, Long>()
     private val h = Handler(Looper.getMainLooper())
     private var devs: List<Dev> = emptyList()
@@ -285,7 +286,21 @@ class GuardService : Service() {
             val d = i.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
             val st = states.getOrPut(d.address) { St() }
             st.conn = i.action == BluetoothDevice.ACTION_ACL_CONNECTED
+            val dev = devs.firstOrNull { it.addr == d.address }
+            if (dev != null) logState(dev, st.conn == true)
         }
+    }
+
+    /** Writes CONNECTED / DISCONNECTED to the report, only when the state really changes. */
+    private fun logState(d: Dev, on: Boolean) {
+        if (!logged.containsKey(d.addr)) {
+            val t = Store.logs(this)
+                .firstOrNull { it.second == d.name && (it.third == "CONNECTED" || it.third == "DISCONNECTED") }?.third
+            if (t != null) logged[d.addr] = (t == "CONNECTED")
+        }
+        if (logged[d.addr] == on) return
+        logged[d.addr] = on
+        Store.addLog(this, d.name, if (on) "CONNECTED" else "DISCONNECTED")
     }
 
     private fun isConnected(addr: String): Boolean? {
@@ -330,6 +345,7 @@ class GuardService : Service() {
             val conn: Boolean? = isConnected(d.addr) ?: st.conn
             if (conn != null) {
                 linked[d.addr] = conn
+                logState(d, conn)
                 if (conn && st.wasConn != true) {
                     connectedAt[d.addr] = System.currentTimeMillis()
                     notifyConnected(d)
@@ -398,6 +414,7 @@ class GuardService : Service() {
         alarmName = d.name
         alarmAddr = d.addr
         Store.setLastAlarm(this, d.addr, System.currentTimeMillis(), reason)
+        Store.addLog(this, d.name, "ALARM: " + reason)
         startAlarm()
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE

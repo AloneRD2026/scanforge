@@ -52,6 +52,38 @@ object Store {
         return Pair(t, p[1])
     }
 
+    fun theme(c: Context): Int = sp(c).getInt("theme", 0)
+
+    fun setTheme(c: Context, i: Int) {
+        sp(c).edit().putInt("theme", i).apply()
+    }
+
+    /** Connection report. Each line is: time|device name|event */
+    fun addLog(c: Context, name: String, text: String) {
+        val old = sp(c).getString("log", "") ?: ""
+        val lines = old.split("\n").filter { it.isNotEmpty() }.toMutableList()
+        lines.add(System.currentTimeMillis().toString() + "|" + name.replace("|", " ").replace("\n", " ") + "|" + text)
+        val keep = if (lines.size > 300) lines.takeLast(300) else lines
+        sp(c).edit().putString("log", keep.joinToString("\n")).apply()
+    }
+
+    /** Newest first: (time ms, device name, event). */
+    fun logs(c: Context): List<Triple<Long, String, String>> {
+        val s = sp(c).getString("log", "") ?: ""
+        val out = ArrayList<Triple<Long, String, String>>()
+        for (line in s.split("\n")) {
+            val p = line.split("|")
+            val t = if (p.size == 3) p[0].toLongOrNull() else null
+            if (t != null) out.add(Triple(t, p[1], p[2]))
+        }
+        out.reverse()
+        return out
+    }
+
+    fun clearLogs(c: Context) {
+        sp(c).edit().remove("log").apply()
+    }
+
     fun helpSeen(c: Context): Boolean = sp(c).getBoolean("help_seen", false)
 
     fun setHelpSeen(c: Context) {

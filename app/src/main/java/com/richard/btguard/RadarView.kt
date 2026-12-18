@@ -26,25 +26,25 @@ class RadarView(ctx: Context) : View(ctx) {
         }
 
     private val dn = ctx.resources.displayMetrics.density
-    private val cyan = Color.parseColor("#22D3EE")
+    var accent = Color.parseColor("#22D3EE")
     private val green = Color.parseColor("#4ADE80")
-    private val muted = Color.parseColor("#4B6A93")
-    private val lineC = Color.parseColor("#1B2A44")
-    private val faint = Color.parseColor("#10203A")
+    var muted = Color.parseColor("#4B6A93")
+    var lineC = Color.parseColor("#1B2A44")
+    var faint = Color.parseColor("#10203A")
     private var sweep = 0f
 
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = dn; color = lineC
     }
     private val ringDash = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeWidth = dn; color = cyan
+        style = Paint.Style.STROKE; strokeWidth = dn; color = accent
         pathEffect = DashPathEffect(floatArrayOf(4 * dn, 5 * dn), 0f)
     }
     private val cross = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = dn; color = faint
     }
     private val trail = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeWidth = 2 * dn; color = cyan
+        style = Paint.Style.STROKE; strokeWidth = 2 * dn; color = accent
     }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -85,6 +85,10 @@ class RadarView(ctx: Context) : View(ctx) {
         val cx = width / 2f
         val cy = height / 2f
         val r = min(cx, cy) - 16 * dn
+        ring.color = lineC
+        ringDash.color = accent
+        cross.color = faint
+        trail.color = accent
 
         c.drawLine(cx, cy - r, cx, cy + r, cross)
         c.drawLine(cx - r, cy, cx + r, cy, cross)
@@ -119,7 +123,7 @@ class RadarView(ctx: Context) : View(ctx) {
             val a = Math.toRadians(d.angle.toDouble())
             val x = cx + rr * cos(a).toFloat()
             val y = cy + rr * sin(a).toFloat()
-            val col = if (d.linked) green else if (m != null) cyan else muted
+            val col = if (d.linked) green else if (m != null) accent else muted
 
             if (m != null) {
                 fill.color = col
