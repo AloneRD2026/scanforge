@@ -11,8 +11,11 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** meters = null means "no signal right now". angle is only for spreading dots around the radar. */
-class RadarDot(val label: String, val meters: Float?, val angle: Float)
+/**
+ * meters = null means "distance unknown". linked = connected right now (drawn green).
+ * angle is only for spreading dots around the radar.
+ */
+class RadarDot(val label: String, val meters: Float?, val angle: Float, val linked: Boolean = false)
 
 class RadarView(ctx: Context) : View(ctx) {
 
@@ -24,6 +27,7 @@ class RadarView(ctx: Context) : View(ctx) {
 
     private val dn = ctx.resources.displayMetrics.density
     private val cyan = Color.parseColor("#22D3EE")
+    private val green = Color.parseColor("#4ADE80")
     private val muted = Color.parseColor("#4B6A93")
     private val lineC = Color.parseColor("#1B2A44")
     private val faint = Color.parseColor("#10203A")
@@ -88,11 +92,12 @@ class RadarView(ctx: Context) : View(ctx) {
         c.drawCircle(cx, cy, r * 0.66f, ring)
         c.drawCircle(cx, cy, r, ring)
 
+        // ring labels sit on the vertical axis so they never collide
         text.color = muted
         text.textAlign = Paint.Align.LEFT
-        c.drawText("2M", cx + r * 0.33f + 3 * dn, cy - 3 * dn, text)
-        c.drawText("5M", cx + r * 0.66f + 3 * dn, cy - 3 * dn, text)
-        c.drawText("12M", cx + r - 26 * dn, cy - 3 * dn, text)
+        c.drawText("2M", cx + 4 * dn, cy - r * 0.33f - 3 * dn, text)
+        c.drawText("5M", cx + 4 * dn, cy - r * 0.66f - 3 * dn, text)
+        c.drawText("12M", cx + 4 * dn, cy - r - 3 * dn, text)
 
         for (i in 0..24) {
             trail.alpha = (80 * (1f - i / 25f)).toInt()
@@ -105,28 +110,41 @@ class RadarView(ctx: Context) : View(ctx) {
 
         for (d in dots) {
             val m = d.meters
-            val rr = r * (if (m == null) 1f else frac(m))
+            // linked devices without a measurable distance sit on the inner ring
+            val rr = when {
+                m != null -> r * frac(m)
+                d.linked -> r * 0.33f
+                else -> r
+            }
             val a = Math.toRadians(d.angle.toDouble())
             val x = cx + rr * cos(a).toFloat()
             val y = cy + rr * sin(a).toFloat()
-            val right = x > width * 0.6f
-            text.textAlign = if (right) Paint.Align.RIGHT else Paint.Align.LEFT
-            val tx = if (right) x - 14 * dn else x + 14 * dn
-            if (m == null) {
-                ring.color = muted
-                c.drawCircle(x, y, 5 * dn, ring)
-                ring.color = lineC
-                text.color = muted
-                c.drawText(d.label + " NO SIGNAL", tx, y - 10 * dn, text)
-            } else {
-                fill.color = cyan
+            val col = if (d.linked) green else if (m != null) cyan else muted
+
+            if (m != null) {
+                fill.color = col
                 c.drawCircle(x, y, 6 * dn, fill)
-                ring.color = cyan
+                ring.color = col
                 c.drawCircle(x, y, 12 * dn, ring)
-                ring.color = lineC
-                text.color = cyan
-                c.drawText(d.label + " " + "%.1f".format(m) + "m", tx, y - 10 * dn, text)
+            } else {
+                ring.color = col
+                c.drawCircle(x, y, 6 * dn, ring)
+                if (d.linked) c.drawCircle(x, y, 12 * dn, ring)
             }
+            ring.color = lineC
+
+            val label = when {
+                m != null -> d.label + " " + "%.1f".format(m) + "m"
+                d.linked -> d.label + " LINKED"
+                else -> d.label
+            }
+            text.color = col
+            val w = text.measureText(label)
+            var left = x + 14 * dn
+            if (left + w > width - 4 * dn) left = x - 14 * dn - w
+            if (left < 4 * dn) left = 4 * dn
+            val ty = if (y - 10 * dn < 14 * dn) y + 22 * dn else y - 10 * dn
+            c.drawText(label, left, ty, text)
         }
     }
 }

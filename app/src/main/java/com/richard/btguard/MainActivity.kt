@@ -37,6 +37,7 @@ private val C_TEXT = Color.parseColor("#E6F4FF")
 private val C_SOFT = Color.parseColor("#9FB6D6")
 private val C_MUTED = Color.parseColor("#4B6A93")
 private val C_GREEN = Color.parseColor("#4ADE80")
+private val C_GREENBG = Color.parseColor("#08180F")
 private val C_RED = Color.parseColor("#F43F5E")
 private val C_REDBG = Color.parseColor("#12060B")
 
@@ -54,6 +55,8 @@ class MainActivity : Activity() {
     private lateinit var alertSub: TextView
     private val statusViews = HashMap<String, TextView>()
     private val lastViews = HashMap<String, TextView>()
+    private val cardViews = HashMap<String, View>()
+    private val cardState = HashMap<String, Boolean>()
 
     // ---------------------------------------------------------------- small helpers
 
@@ -281,19 +284,27 @@ class MainActivity : Activity() {
                 m = Math.pow(10.0, (-59.0 - r) / 25.0).toFloat()
             }
             val ang = ((d.addr.hashCode() and 0x7fffffff) % 360).toFloat()
-            dots.add(RadarDot(d.name.take(12).uppercase(), m, ang))
+            val lk = GuardService.linked[d.addr] == true
+            dots.add(RadarDot(d.name.take(10).uppercase(), m, ang, lk))
+
+            val cv = cardViews[d.addr]
+            if (cv != null && cardState[d.addr] != lk) {
+                cardState[d.addr] = lk
+                cv.background = box(if (lk) C_GREENBG else C_PANEL, if (lk) C_GREEN else C_LINE, 14)
+            }
 
             val st = statusViews[d.addr]
             if (st != null) {
                 val since = GuardService.connectedAt[d.addr]
                 val sinceTxt = if (since == null) "" else " since " + android.text.format.DateFormat.format("HH:mm", since)
                 if (m != null && r != null) {
-                    val pre = if (GuardService.linked[d.addr] == true) "CONNECTED" + sinceTxt + "\n" else ""
+                    val pre = if (lk) "CONNECTED" + sinceTxt + "\n" else ""
                     st.text = pre + "SIGNAL " + r.toInt() + " dBm   ~" + "%.1f".format(m) + " m"
                     st.setTextColor(C_GREEN)
-                } else if (GuardService.linked[d.addr] == true) {
-                    st.text = "CONNECTED" + sinceTxt + "\ndistance unavailable"
-                    st.setTextColor(C_CYAN)
+                } else if (lk) {
+                    val tip = if (d.mode < 3) "\nTip: choose LINK, a connected device hides its signal." else ""
+                    st.text = "CONNECTED" + sinceTxt + tip
+                    st.setTextColor(C_GREEN)
                 } else {
                     st.text = "NO SIGNAL"
                     st.setTextColor(C_MUTED)
@@ -328,6 +339,8 @@ class MainActivity : Activity() {
         cards.removeAllViews()
         statusViews.clear()
         lastViews.clear()
+        cardViews.clear()
+        cardState.clear()
         val devs = Store.devices(this)
         if (devs.isEmpty()) {
             val t = TextView(this)
@@ -346,12 +359,14 @@ class MainActivity : Activity() {
         c.orientation = LinearLayout.VERTICAL
         c.setPadding(dp(14), dp(14), dp(14), dp(14))
         c.background = box(C_PANEL, C_LINE, 14)
+        cardViews[d.addr] = c
 
         val name = TextView(this)
         name.text = d.name
         name.textSize = 17f
         name.setTextColor(C_TEXT)
         c.addView(name)
+        c.addView(mono("ID ..." + d.addr.takeLast(8), 10f, C_MUTED))
 
         val st = mono("NO SIGNAL", 11f, C_MUTED)
         st.setPadding(0, dp(2), 0, 0)
@@ -423,8 +438,12 @@ class MainActivity : Activity() {
             return
         }
         val found = LinkedHashMap<String, String>()
+        val bonded = HashSet<String>()
         try {
-            for (b in ad.bondedDevices) found[b.address] = b.name ?: b.address
+            for (b in ad.bondedDevices) {
+                found[b.address] = b.name ?: b.address
+                bonded.add(b.address)
+            }
         } catch (e: SecurityException) {
         }
 
@@ -449,24 +468,32 @@ class MainActivity : Activity() {
             try { sc?.stopScan(cb) } catch (e: Exception) {}
             if (!isFinishing) {
                 dlg.dismiss()
-                showPick(found)
+                showPick(found, bonded)
             }
         }, 7000)
     }
 
-    private fun showPick(found: Map<String, String>) {
+    private fun showPick(found: Map<String, String>, bonded: Set<String>) {
         val existing = Store.devices(this).map { it.addr }.toSet()
-        val items = found.filter { it.key !in existing }.toList()
+        val bondedNames = found.filter { it.key in bonded }.values.toSet()
+        // hide nearby copies of a device that is already paired, and sort paired devices first
+        val items = found
+            .filter { it.key !in existing && (it.key in bonded || it.value !in bondedNames) }
+            .toList()
+            .sortedByDescending { it.first in bonded }
         if (items.isEmpty()) {
             toast("No new devices found. Pair your watch in Bluetooth settings first.")
             return
         }
-        val labels = items.map { it.second + "  (" + it.first.takeLast(5) + ")" }.toTypedArray()
+        val labels = items.map {
+            it.second + if (it.first in bonded) "  (paired, recommended)" else "  (nearby " + it.first.takeLast(5) + ")"
+        }.toTypedArray()
         dialog()
             .setTitle("Pick your device")
             .setItems(labels) { _, i ->
                 val (addr, name) = items[i]
-                Store.saveDevices(this, Store.devices(this) + Dev(addr, name, 1))
+                val mode = if (addr in bonded) 3 else 1
+                Store.saveDevices(this, Store.devices(this) + Dev(addr, name, mode))
                 if (Store.enabled(this)) GuardService.start(this)
                 refresh()
             }
