@@ -1,0 +1,572 @@
+package com.richard.btguard
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.text.format.DateUtils
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+
+private val C_BG = Color.parseColor("#070B14")
+private val C_PANEL = Color.parseColor("#0B1424")
+private val C_LINE = Color.parseColor("#1B2A44")
+private val C_CYAN = Color.parseColor("#22D3EE")
+private val C_TEXT = Color.parseColor("#E6F4FF")
+private val C_SOFT = Color.parseColor("#9FB6D6")
+private val C_MUTED = Color.parseColor("#4B6A93")
+private val C_GREEN = Color.parseColor("#4ADE80")
+private val C_RED = Color.parseColor("#F43F5E")
+private val C_REDBG = Color.parseColor("#12060B")
+
+class MainActivity : Activity() {
+
+    private val h = Handler(Looper.getMainLooper())
+    private var pending: (() -> Unit)? = null
+
+    private lateinit var subLabel: TextView
+    private lateinit var pill: TextView
+    private lateinit var radar: RadarView
+    private lateinit var cards: LinearLayout
+    private lateinit var alertBox: LinearLayout
+    private lateinit var alertText: TextView
+    private lateinit var alertSub: TextView
+    private val statusViews = HashMap<String, TextView>()
+    private val lastViews = HashMap<String, TextView>()
+
+    // ---------------------------------------------------------------- small helpers
+
+    private fun dp(x: Int): Int = (x * resources.displayMetrics.density).toInt()
+    private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
+
+    private fun box(fill: Int, stroke: Int, radius: Int, dashed: Boolean = false): GradientDrawable {
+        val g = GradientDrawable()
+        g.setColor(fill)
+        g.cornerRadius = dp(radius).toFloat()
+        if (dashed) g.setStroke(dp(1), stroke, dp(4).toFloat(), dp(4).toFloat()) else g.setStroke(dp(1), stroke)
+        return g
+    }
+
+    private fun mono(t: String, size: Float, color: Int): TextView {
+        val v = TextView(this)
+        v.text = t
+        v.textSize = size
+        v.setTextColor(color)
+        v.typeface = Typeface.MONOSPACE
+        return v
+    }
+
+    private fun ghost(t: String, color: Int, fill: Int = Color.TRANSPARENT, textColor: Int = color, f: () -> Unit): TextView {
+        val v = mono(t, 12f, textColor)
+        v.gravity = Gravity.CENTER
+        v.setPadding(dp(8), dp(12), dp(8), dp(12))
+        v.background = box(fill, color, 10)
+        v.setOnClickListener { f() }
+        v.setOnTouchListener { view, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> view.animate().scaleX(0.95f).scaleY(0.95f).setDuration(80).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+            }
+            false
+        }
+        return v
+    }
+
+    private fun addW(row: LinearLayout, v: View, first: Boolean = false) {
+        val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        if (!first) lp.leftMargin = dp(8)
+        row.addView(v, lp)
+    }
+
+    private fun lp(top: Int = 0): LinearLayout.LayoutParams {
+        val l = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        l.topMargin = dp(top)
+        return l
+    }
+
+    private fun dialog(): AlertDialog.Builder = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+
+    // ---------------------------------------------------------------- screen
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = C_BG
+        window.navigationBarColor = C_BG
+
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setPadding(dp(18), dp(22), dp(18), dp(32))
+
+        // header
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        val left = LinearLayout(this)
+        left.orientation = LinearLayout.VERTICAL
+        subLabel = mono("BT GUARD // STANDBY", 11f, C_MUTED)
+        left.addView(subLabel)
+        val title = TextView(this)
+        title.text = "Sentinel"
+        title.textSize = 27f
+        title.setTextColor(C_TEXT)
+        left.addView(title)
+        head.addView(left, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        pill = mono("OFFLINE", 12f, C_MUTED)
+        pill.setPadding(dp(14), dp(8), dp(14), dp(8))
+        pill.setOnClickListener { toggle() }
+        head.addView(pill)
+        root.addView(head)
+
+        // alert banner (hidden until an alarm is sounding)
+        alertBox = LinearLayout(this)
+        alertBox.orientation = LinearLayout.VERTICAL
+        alertBox.gravity = Gravity.CENTER_HORIZONTAL
+        alertBox.setPadding(dp(16), dp(18), dp(16), dp(16))
+        alertBox.background = box(C_REDBG, C_RED, 16)
+        alertBox.visibility = View.GONE
+        alertBox.addView(mono("WARNING // LINK LOST", 11f, C_RED))
+        alertText = TextView(this)
+        alertText.textSize = 20f
+        alertText.setTextColor(Color.parseColor("#FFE4EA"))
+        alertText.gravity = Gravity.CENTER
+        alertText.setPadding(0, dp(8), 0, dp(2))
+        alertBox.addView(alertText)
+        alertSub = mono("", 12f, Color.parseColor("#B08A93"))
+        alertSub.gravity = Gravity.CENTER
+        alertBox.addView(alertSub)
+        val alertRow = LinearLayout(this)
+        alertRow.orientation = LinearLayout.HORIZONTAL
+        addW(alertRow, ghost("SILENCE", C_RED, C_RED, C_REDBG) {
+            startService(Intent(this, GuardService::class.java).setAction(GuardService.ACTION_STOP_ALARM))
+            h.postDelayed({ tickUi() }, 300)
+        }, true)
+        addW(alertRow, ghost("OPEN MAP", C_RED, Color.TRANSPARENT, Color.parseColor("#FFE4EA")) {
+            val a = GuardService.alarmAddr
+            val d = Store.devices(this).firstOrNull { it.addr == a }
+            if (d != null) openMap(d)
+        })
+        alertBox.addView(alertRow, lp(14))
+        root.addView(alertBox, lp(16))
+
+        // radar
+        radar = RadarView(this)
+        root.addView(radar, lp(8))
+
+        // devices
+        cards = LinearLayout(this)
+        cards.orientation = LinearLayout.VERTICAL
+        root.addView(cards, lp(0))
+
+        val add = ghost("+ ADD DEVICE", C_MUTED) { ensurePerms { pickDevice() } }
+        add.background = box(Color.TRANSPARENT, C_MUTED, 12, true)
+        root.addView(add, lp(14))
+
+        // phone setup
+        root.addView(mono("PHONE SETUP", 11f, C_MUTED), lp(28))
+        val tip = TextView(this)
+        tip.text = phoneTip()
+        tip.textSize = 13f
+        tip.setTextColor(C_SOFT)
+        tip.setPadding(0, dp(6), 0, dp(10))
+        root.addView(tip)
+        val setupRow = LinearLayout(this)
+        setupRow.orientation = LinearLayout.HORIZONTAL
+        addW(setupRow, ghost("ALLOW BACKGROUND", C_CYAN) {
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+                )
+            } catch (e: Exception) {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        }, true)
+        addW(setupRow, ghost("APP SETTINGS", C_LINE, Color.TRANSPARENT, C_SOFT) {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+            )
+        })
+        root.addView(setupRow)
+
+        val sv = ScrollView(this)
+        sv.setBackgroundColor(C_BG)
+        sv.addView(root)
+        setContentView(sv)
+    }
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            tickUi()
+            h.postDelayed(this, 1000)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+        if (Store.enabled(this) && !GuardService.running && permsOk()) GuardService.start(this)
+        h.post(ticker)
+    }
+
+    override fun onPause() {
+        h.removeCallbacks(ticker)
+        super.onPause()
+    }
+
+    private fun toggle() {
+        if (GuardService.running) {
+            Store.setEnabled(this, false)
+            GuardService.stop(this)
+            h.postDelayed({ tickUi() }, 300)
+        } else {
+            ensurePerms {
+                Store.setEnabled(this, true)
+                GuardService.start(this)
+                h.postDelayed({ tickUi() }, 500)
+            }
+        }
+    }
+
+    private fun phoneTip(): String {
+        val m = Build.MANUFACTURER.lowercase()
+        return if (m.contains("samsung")) {
+            "Samsung: open Settings > Battery and device care > Battery > Background usage limits > " +
+                "Never sleeping apps, and add BT Guard. Also switch off \"Put unused apps to sleep\"."
+        } else if (m.contains("google")) {
+            "Pixel: open Settings > Apps > BT Guard > App battery usage and choose Unrestricted. " +
+                "Allow Nearby devices and Location when asked."
+        } else {
+            "Set this app's battery use to Unrestricted, and allow Autostart if your phone has that option."
+        }
+    }
+
+    // ---------------------------------------------------------------- live updates
+
+    private fun tickUi() {
+        val running = GuardService.running
+        pill.text = if (running) "ARMED" else "OFFLINE"
+        val pc = if (running) C_CYAN else C_MUTED
+        pill.setTextColor(pc)
+        pill.background = box(Color.TRANSPARENT, pc, 18)
+        subLabel.text = if (running) "BT GUARD // ONLINE" else "BT GUARD // STANDBY"
+
+        val now = SystemClock.elapsedRealtime()
+        val dots = ArrayList<RadarDot>()
+        for (d in Store.devices(this)) {
+            val seen = GuardService.seenAt[d.addr]
+            val r = GuardService.rssi[d.addr]
+            var m: Float? = null
+            if (seen != null && r != null && now - seen < 8000) {
+                m = Math.pow(10.0, (-59.0 - r) / 25.0).toFloat()
+            }
+            val ang = ((d.addr.hashCode() and 0x7fffffff) % 360).toFloat()
+            dots.add(RadarDot(d.name.take(12).uppercase(), m, ang))
+
+            val st = statusViews[d.addr]
+            if (st != null) {
+                if (m != null && r != null) {
+                    st.text = "SIGNAL " + r.toInt() + " dBm   ~" + "%.1f".format(m) + " m"
+                    st.setTextColor(C_GREEN)
+                } else if (GuardService.linked[d.addr] == true) {
+                    st.text = "LINKED   distance unavailable"
+                    st.setTextColor(C_CYAN)
+                } else {
+                    st.text = "NO SIGNAL"
+                    st.setTextColor(C_MUTED)
+                }
+            }
+            val lv = lastViews[d.addr]
+            if (lv != null) lv.text = lastSeenText(d)
+        }
+        radar.dots = dots
+
+        val an = GuardService.alarmName
+        if (an != null) {
+            alertBox.visibility = View.VISIBLE
+            alertText.text = an + " left behind"
+            val a = Devs.find(this, GuardService.alarmAddr)
+            alertSub.text = if (a == null) "" else lastSeenText(a).uppercase()
+        } else {
+            alertBox.visibility = View.GONE
+        }
+    }
+
+    private fun lastSeenText(d: Dev): String {
+        val ls = Store.lastSeen(this, d.addr) ?: return "LAST WITH YOU: NOT YET"
+        return "LAST WITH YOU: " + DateUtils.getRelativeTimeSpanString(
+            ls.third, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS
+        )
+    }
+
+    // ---------------------------------------------------------------- device cards
+
+    private fun refresh() {
+        cards.removeAllViews()
+        statusViews.clear()
+        lastViews.clear()
+        val devs = Store.devices(this)
+        if (devs.isEmpty()) {
+            val t = TextView(this)
+            t.text = "No devices yet. Add your watch or tracker to start."
+            t.textSize = 14f
+            t.setTextColor(C_SOFT)
+            t.setPadding(0, dp(14), 0, dp(4))
+            cards.addView(t)
+        }
+        for (d in devs) cards.addView(card(d), lp(12))
+        tickUi()
+    }
+
+    private fun card(d: Dev): View {
+        val c = LinearLayout(this)
+        c.orientation = LinearLayout.VERTICAL
+        c.setPadding(dp(14), dp(14), dp(14), dp(14))
+        c.background = box(C_PANEL, C_LINE, 14)
+
+        val name = TextView(this)
+        name.text = d.name
+        name.textSize = 17f
+        name.setTextColor(C_TEXT)
+        c.addView(name)
+
+        val st = mono("NO SIGNAL", 11f, C_MUTED)
+        st.setPadding(0, dp(2), 0, 0)
+        c.addView(st)
+        statusViews[d.addr] = st
+
+        val last = mono(lastSeenText(d), 11f, C_MUTED)
+        last.setPadding(0, dp(2), 0, dp(12))
+        c.addView(last)
+        lastViews[d.addr] = last
+
+        val chips = LinearLayout(this)
+        chips.orientation = LinearLayout.HORIZONTAL
+        val labels = arrayOf("2 M", "5 M", "12 M", "LINK")
+        for (i in labels.indices) {
+            val on = d.mode == i
+            val chip = mono(labels[i], 12f, if (on) C_CYAN else C_MUTED)
+            chip.gravity = Gravity.CENTER
+            chip.setPadding(dp(4), dp(10), dp(4), dp(10))
+            chip.background = box(Color.TRANSPARENT, if (on) C_CYAN else C_LINE, 8)
+            chip.setOnClickListener {
+                val all = Store.devices(this)
+                Store.saveDevices(this, all.map { if (it.addr == d.addr) it.copy(mode = i) else it })
+                if (Store.enabled(this)) GuardService.start(this)
+                refresh()
+            }
+            addW(chips, chip, i == 0)
+        }
+        c.addView(chips)
+
+        val hint = mono("Alert me when I am farther than this. LINK = only when it disconnects.", 10f, C_MUTED)
+        hint.setPadding(0, dp(6), 0, dp(12))
+        c.addView(hint)
+
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        addW(row, ghost("LOCATE", C_CYAN) { finder(d) }, true)
+        addW(row, ghost("LAST SEEN", C_LINE, Color.TRANSPARENT, C_SOFT) { openMap(d) })
+        addW(row, ghost("REMOVE", C_LINE, Color.TRANSPARENT, C_RED) {
+            Store.saveDevices(this, Store.devices(this).filter { it.addr != d.addr })
+            if (Store.enabled(this)) GuardService.start(this)
+            refresh()
+        })
+        c.addView(row)
+        return c
+    }
+
+    private fun openMap(d: Dev) {
+        val ls = Store.lastSeen(this, d.addr)
+        if (ls == null) {
+            toast("No location saved yet. It saves while the device is in range of your phone.")
+            return
+        }
+        val q = "${ls.first},${ls.second}"
+        val uri = Uri.parse("geo:$q?q=$q(" + Uri.encode(d.name) + ")")
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+        } catch (e: Exception) {
+            toast("No maps app found")
+        }
+    }
+
+    // ---------------------------------------------------------------- add device
+
+    private fun pickDevice() {
+        val ad = BluetoothAdapter.getDefaultAdapter()
+        if (ad == null || !ad.isEnabled) {
+            toast("Turn Bluetooth on first")
+            return
+        }
+        val found = LinkedHashMap<String, String>()
+        try {
+            for (b in ad.bondedDevices) found[b.address] = b.name ?: b.address
+        } catch (e: SecurityException) {
+        }
+
+        val sc = ad.bluetoothLeScanner
+        val cb = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                val n = try {
+                    result.scanRecord?.deviceName ?: result.device.name
+                } catch (e: SecurityException) {
+                    null
+                }
+                if (n != null && !found.containsKey(result.device.address)) found[result.device.address] = n
+            }
+        }
+        val dlg = dialog()
+            .setTitle("Scanning nearby...")
+            .setMessage("Keep your watch or tracker close, with its Bluetooth on.")
+            .setCancelable(false)
+            .show()
+        try { sc?.startScan(cb) } catch (e: Exception) {}
+        h.postDelayed({
+            try { sc?.stopScan(cb) } catch (e: Exception) {}
+            if (!isFinishing) {
+                dlg.dismiss()
+                showPick(found)
+            }
+        }, 7000)
+    }
+
+    private fun showPick(found: Map<String, String>) {
+        val existing = Store.devices(this).map { it.addr }.toSet()
+        val items = found.filter { it.key !in existing }.toList()
+        if (items.isEmpty()) {
+            toast("No new devices found. Pair your watch in Bluetooth settings first.")
+            return
+        }
+        val labels = items.map { it.second + "  (" + it.first.takeLast(5) + ")" }.toTypedArray()
+        dialog()
+            .setTitle("Pick your device")
+            .setItems(labels) { _, i ->
+                val (addr, name) = items[i]
+                Store.saveDevices(this, Store.devices(this) + Dev(addr, name, 1))
+                if (Store.enabled(this)) GuardService.start(this)
+                refresh()
+            }
+            .show()
+    }
+
+    // ---------------------------------------------------------------- locate (hot / cold)
+
+    private fun finder(d: Dev) {
+        if (!GuardService.running) {
+            Store.setEnabled(this, true)
+            GuardService.start(this)
+        }
+        val body = LinearLayout(this)
+        body.orientation = LinearLayout.VERTICAL
+        body.setPadding(dp(8), dp(8), dp(8), dp(8))
+        val fr = RadarView(this)
+        body.addView(fr, lp())
+        val tv = mono("", 13f, C_TEXT)
+        tv.gravity = Gravity.CENTER
+        tv.setPadding(0, dp(8), 0, dp(8))
+        body.addView(tv, lp())
+
+        val tone = ToneGenerator(AudioManager.STREAM_ALARM, 100)
+        var alive = true
+
+        val loop = object : Runnable {
+            override fun run() {
+                if (!alive) return
+                val now = SystemClock.elapsedRealtime()
+                val seen = GuardService.seenAt[d.addr]
+                val r = GuardService.rssi[d.addr]
+                var next = 800L
+                if (seen == null || r == null || now - seen > 6000) {
+                    fr.dots = listOf(RadarDot(d.name.take(12).uppercase(), null, 40f))
+                    tv.text = "SEARCHING...\nThe device must be on and nearby.\n" +
+                        "A watch linked to its own app may hide from scans."
+                } else {
+                    val m = Math.pow(10.0, (-59.0 - r) / 25.0).toFloat()
+                    fr.dots = listOf(RadarDot(d.name.take(12).uppercase(), m, 40f))
+                    val hint = if (r > -60) "VERY CLOSE" else if (r > -75) "GETTING WARMER" else "COLD"
+                    tv.text = r.toInt().toString() + " dBm   ~" + "%.1f".format(m) + " m\n" + hint
+                    try { tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120) } catch (e: Exception) {}
+                    next = (150 + (-r - 40).coerceIn(0.0, 60.0) * 14).toLong()
+                }
+                h.postDelayed(this, next)
+            }
+        }
+        dialog()
+            .setTitle("Locating " + d.name)
+            .setView(body)
+            .setPositiveButton("Close", null)
+            .setOnDismissListener {
+                alive = false
+                h.removeCallbacks(loop)
+                tone.release()
+            }
+            .show()
+        h.post(loop)
+    }
+
+    // ---------------------------------------------------------------- permissions
+
+    private fun perms(): Array<String> {
+        val l = ArrayList<String>()
+        if (Build.VERSION.SDK_INT >= 31) {
+            l.add(Manifest.permission.BLUETOOTH_SCAN)
+            l.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        l.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 33) l.add(Manifest.permission.POST_NOTIFICATIONS)
+        return l.toTypedArray()
+    }
+
+    private fun permsOk(): Boolean = perms().all {
+        checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED || it == Manifest.permission.POST_NOTIFICATIONS
+    }
+
+    private fun ensurePerms(then: () -> Unit) {
+        val missing = perms().filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) {
+            then()
+        } else {
+            pending = then
+            requestPermissions(missing.toTypedArray(), 7)
+        }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
+        super.onRequestPermissionsResult(code, p, r)
+        val ok = r.isNotEmpty() && p.indices.all {
+            r[it] == PackageManager.PERMISSION_GRANTED || p[it] == Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (ok) {
+            pending?.invoke()
+        } else {
+            toast("Allow Nearby devices and Location, or BT Guard cannot work.")
+        }
+        pending = null
+    }
+}
+
+private object Devs {
+    fun find(c: android.content.Context, addr: String?): Dev? =
+        Store.devices(c).firstOrNull { it.addr == addr }
+}

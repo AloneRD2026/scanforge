@@ -1,0 +1,132 @@
+package com.richard.btguard
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.view.View
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
+
+/** meters = null means "no signal right now". angle is only for spreading dots around the radar. */
+class RadarDot(val label: String, val meters: Float?, val angle: Float)
+
+class RadarView(ctx: Context) : View(ctx) {
+
+    var dots: List<RadarDot> = emptyList()
+        set(v) {
+            field = v
+            invalidate()
+        }
+
+    private val dn = ctx.resources.displayMetrics.density
+    private val cyan = Color.parseColor("#22D3EE")
+    private val muted = Color.parseColor("#4B6A93")
+    private val lineC = Color.parseColor("#1B2A44")
+    private val faint = Color.parseColor("#10203A")
+    private var sweep = 0f
+
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = dn; color = lineC
+    }
+    private val ringDash = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = dn; color = cyan
+        pathEffect = DashPathEffect(floatArrayOf(4 * dn, 5 * dn), 0f)
+    }
+    private val cross = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = dn; color = faint
+    }
+    private val trail = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 2 * dn; color = cyan
+    }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.MONOSPACE; textSize = 11 * dn
+    }
+
+    private val anim = object : Runnable {
+        override fun run() {
+            sweep = (sweep + 2.5f) % 360f
+            invalidate()
+            postOnAnimation(this)
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        postOnAnimation(anim)
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(anim)
+        super.onDetachedFromWindow()
+    }
+
+    override fun onMeasure(w: Int, h: Int) {
+        val width = MeasureSpec.getSize(w)
+        setMeasuredDimension(width, (width * 0.8f).toInt())
+    }
+
+    private fun frac(m: Float): Float = when {
+        m <= 2f -> m / 2f * 0.33f
+        m <= 5f -> 0.33f + (m - 2f) / 3f * 0.33f
+        m <= 12f -> 0.66f + (m - 5f) / 7f * 0.34f
+        else -> 1f
+    }
+
+    override fun onDraw(c: Canvas) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val r = min(cx, cy) - 16 * dn
+
+        c.drawLine(cx, cy - r, cx, cy + r, cross)
+        c.drawLine(cx - r, cy, cx + r, cy, cross)
+        c.drawCircle(cx, cy, r * 0.33f, ringDash)
+        c.drawCircle(cx, cy, r * 0.66f, ring)
+        c.drawCircle(cx, cy, r, ring)
+
+        text.color = muted
+        text.textAlign = Paint.Align.LEFT
+        c.drawText("2M", cx + r * 0.33f + 3 * dn, cy - 3 * dn, text)
+        c.drawText("5M", cx + r * 0.66f + 3 * dn, cy - 3 * dn, text)
+        c.drawText("12M", cx + r - 26 * dn, cy - 3 * dn, text)
+
+        for (i in 0..24) {
+            trail.alpha = (80 * (1f - i / 25f)).toInt()
+            val a = Math.toRadians((sweep - i * 1.6f).toDouble())
+            c.drawLine(cx, cy, cx + r * cos(a).toFloat(), cy + r * sin(a).toFloat(), trail)
+        }
+
+        fill.color = Color.parseColor("#E6F4FF")
+        c.drawCircle(cx, cy, 4 * dn, fill)
+
+        for (d in dots) {
+            val m = d.meters
+            val rr = r * (if (m == null) 1f else frac(m))
+            val a = Math.toRadians(d.angle.toDouble())
+            val x = cx + rr * cos(a).toFloat()
+            val y = cy + rr * sin(a).toFloat()
+            val right = x > width * 0.6f
+            text.textAlign = if (right) Paint.Align.RIGHT else Paint.Align.LEFT
+            val tx = if (right) x - 14 * dn else x + 14 * dn
+            if (m == null) {
+                ring.color = muted
+                c.drawCircle(x, y, 5 * dn, ring)
+                ring.color = lineC
+                text.color = muted
+                c.drawText(d.label + " NO SIGNAL", tx, y - 10 * dn, text)
+            } else {
+                fill.color = cyan
+                c.drawCircle(x, y, 6 * dn, fill)
+                ring.color = cyan
+                c.drawCircle(x, y, 12 * dn, ring)
+                ring.color = lineC
+                text.color = cyan
+                c.drawText(d.label + " " + "%.1f".format(m) + "m", tx, y - 10 * dn, text)
+            }
+        }
+    }
+}

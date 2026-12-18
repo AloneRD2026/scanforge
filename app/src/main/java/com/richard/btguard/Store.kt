@@ -1,0 +1,49 @@
+package com.richard.btguard
+
+import android.content.Context
+
+/** A watched device. mode: 0 = near, 1 = medium, 2 = far, 3 = only when disconnected */
+data class Dev(val addr: String, val name: String, val mode: Int)
+
+object Store {
+    val MODES = arrayOf("Near (~2 m)", "Medium (~5 m)", "Far (~12 m)", "Only when disconnected")
+
+    // Signal-strength (dBm) below which the device counts as "too far" for each mode.
+    val THRESH = intArrayOf(-68, -78, -88, -100)
+
+    private fun sp(c: Context) = c.getSharedPreferences("btguard", Context.MODE_PRIVATE)
+
+    fun devices(c: Context): List<Dev> =
+        (sp(c).getString("devs", "") ?: "").split("\n").mapNotNull { line ->
+            val p = line.split("|")
+            if (p.size == 3) Dev(p[0], p[1], p[2].toIntOrNull()?.coerceIn(0, 3) ?: 1) else null
+        }
+
+    fun saveDevices(c: Context, list: List<Dev>) {
+        val s = list.joinToString("\n") {
+            it.addr + "|" + it.name.replace("|", " ").replace("\n", " ") + "|" + it.mode
+        }
+        sp(c).edit().putString("devs", s).apply()
+    }
+
+    fun enabled(c: Context): Boolean = sp(c).getBoolean("on", false)
+
+    fun setEnabled(c: Context, v: Boolean) {
+        sp(c).edit().putBoolean("on", v).apply()
+    }
+
+    fun setLastSeen(c: Context, addr: String, lat: Double, lon: Double, time: Long) {
+        sp(c).edit().putString("ls_$addr", "$lat,$lon,$time").apply()
+    }
+
+    /** Returns (latitude, longitude, time in ms) or null. */
+    fun lastSeen(c: Context, addr: String): Triple<Double, Double, Long>? {
+        val s = sp(c).getString("ls_$addr", null) ?: return null
+        val p = s.split(",")
+        if (p.size != 3) return null
+        val lat = p[0].toDoubleOrNull() ?: return null
+        val lon = p[1].toDoubleOrNull() ?: return null
+        val t = p[2].toLongOrNull() ?: return null
+        return Triple(lat, lon, t)
+    }
+}
