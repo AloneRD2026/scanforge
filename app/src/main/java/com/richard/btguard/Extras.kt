@@ -335,6 +335,31 @@ internal fun MainActivity.showHealth(d: Dev) {
     body.addView(status)
     body.addView(note("Only devices that share the standard Bluetooth heart rate or battery service show data here, such as chest straps and many fitness bands."))
 
+    body.addView(mono("HEALTH CONNECT", 11f, C_CYAN), lp(18))
+    val stepsV = healthTile(body, "STEPS TODAY")
+    val sleepV = healthTile(body, "SLEEP, LAST NIGHT")
+    val spoV = healthTile(body, "OXYGEN SPO2")
+    val hrcV = healthTile(body, "LATEST HEART RATE")
+    val hcStatus = mono("", 12f, C_SOFT)
+    hcStatus.setPadding(0, dp(10), 0, 0)
+    val act = this
+    val loadHc: () -> Unit = {
+        hcStatus.text = "Reading..."
+        HC.read(act) { m ->
+            stepsV.text = m["steps"] ?: "--"
+            sleepV.text = m["sleep"] ?: "--"
+            spoV.text = m["spo2"] ?: "--"
+            hrcV.text = m["hr"] ?: "--"
+            hcStatus.text = m["status"] ?: ""
+            if (m.containsKey("need")) {
+                try { HC.requestAccess(act) } catch (e: Exception) { hcStatus.text = "Could not open the Health Connect permission screen." }
+            }
+        }
+    }
+    body.addView(ghost("READ FROM HEALTH CONNECT", C_GREEN, C_GREENBG) { loadHc() }, lp(6))
+    body.addView(hcStatus)
+    body.addView(note("Health Connect holds data that your watch app (Fitbit, Galaxy Wearable, Pixel Watch and others) syncs to the phone. Only read health data with the owner's knowledge."))
+
     val live = LiveHealth(this, d.addr) { key, text ->
         when (key) {
             "hr" -> {
