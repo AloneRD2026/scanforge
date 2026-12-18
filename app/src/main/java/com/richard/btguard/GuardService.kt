@@ -29,6 +29,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -74,7 +75,7 @@ class GuardService : Service() {
     private class St {
         var armed = false      // device was confirmed in range, so leaving it should alarm
         var alarmed = false
-        var bad = 0            // consecutive "too far" checks
+        var badSince = 0L      // when the device first looked "too far" (elapsed ms), 0 = fine
         var conn: Boolean? = null
         var wasConn: Boolean? = null
     }
@@ -88,7 +89,15 @@ class GuardService : Service() {
     private var lastLoc: Location? = null
     private var player: MediaPlayer? = null
     private var vib: Vibrator? = null
+    private var wl: PowerManager.WakeLock? = null
+    private var lastTickAt = 0L
+    private var saver = true
     private lateinit var lm: LocationManager
+
+    private val tickMs: Long get() = if (saver) 5000L else 2000L
+    private val graceMs: Long get() = if (saver) 45000L else 30000L
+    private val nearMs: Long get() = if (saver) 15000L else 8000L
+    private val goneMs: Long get() = if (saver) 20000L else 10000L
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -118,7 +127,8 @@ class GuardService : Service() {
         } else {
             registerReceiver(acl, f)
         }
-        h.post(tick)
+        lastTickAt = SystemClock.elapsedRealtime()
+        h.postDelayed(tick, tickMs)
     }
 
     override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
@@ -129,6 +139,8 @@ class GuardService : Service() {
         goForeground()
         devs = Store.devices(this)
         states.keys.retainAll(devs.map { it.addr }.toSet())
+        saver = Store.saver(this)
+        applyPower()
         startScan()
         startLocation()
         return START_STICKY
@@ -140,8 +152,26 @@ class GuardService : Service() {
         stopScan()
         try { unregisterReceiver(acl) } catch (e: Exception) {}
         try { lm.removeUpdates(locL) } catch (e: Exception) {}
+        try { if (wl?.isHeld == true) wl?.release() } catch (e: Exception) {}
+        wl = null
         stopAlarm()
         super.onDestroy()
+    }
+
+    /** Battery saver OFF keeps the CPU awake so checks keep running with the screen off. */
+    private fun applyPower() {
+        try {
+            if (saver) {
+                if (wl?.isHeld == true) wl?.release()
+                wl = null
+            } else if (wl == null) {
+                val pm = getSystemService(PowerManager::class.java)
+                val w = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "btguard:watch")
+                w.acquire()
+                wl = w
+            }
+        } catch (e: Exception) {
+        }
     }
 
     private fun goForeground() {
@@ -189,7 +219,8 @@ class GuardService : Service() {
             if (!ad.isEnabled) return
             val sc = ad.bluetoothLeScanner ?: return
             val filters = devs.map { ScanFilter.Builder().setDeviceAddress(it.addr).build() }
-            val s = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build()
+            val mode = if (saver) ScanSettings.SCAN_MODE_LOW_POWER else ScanSettings.SCAN_MODE_BALANCED
+            val s = ScanSettings.Builder().setScanMode(mode).build()
             sc.startScan(filters, s, scanCb)
             scanner = sc
         } catch (e: Exception) {
@@ -216,7 +247,7 @@ class GuardService : Service() {
         val now = SystemClock.elapsedRealtime()
         val old = rssi[addr]
         val last = seenAt[addr] ?: 0L
-        val smooth = if (old == null || now - last > 10000) r.toDouble() else old * 0.7 + r * 0.3
+        val smooth = if (old == null || now - last > 20000) r.toDouble() else old * 0.7 + r * 0.3
         rssi[addr] = smooth
         seenAt[addr] = now
 
@@ -230,6 +261,20 @@ class GuardService : Service() {
         if (now - (lastSave[addr] ?: 0L) < 15000) return
         lastSave[addr] = now
         Store.setLastSeen(this, addr, l.latitude, l.longitude, System.currentTimeMillis())
+    }
+
+    /**
+     * True when the phone has really travelled away from where it last had the device.
+     * When location is unknown, old or too rough (indoors), this returns true and only the delay applies.
+     */
+    private fun movedAway(addr: String): Boolean {
+        val l = lastLoc ?: return true
+        if (System.currentTimeMillis() - l.time > 120000) return true
+        if (l.hasAccuracy() && l.accuracy > 30f) return true
+        val s = Store.lastSeen(this, addr) ?: return true
+        val res = FloatArray(1)
+        Location.distanceBetween(s.first, s.second, l.latitude, l.longitude, res)
+        return res[0] >= 10f
     }
 
     // ---------------------------------------------------------------- connection events
@@ -258,12 +303,21 @@ class GuardService : Service() {
     private val tick = object : Runnable {
         override fun run() {
             try { check() } catch (e: Exception) {}
-            h.postDelayed(this, 2000)
+            h.postDelayed(this, tickMs)
         }
     }
 
     private fun check() {
         val now = SystemClock.elapsedRealtime()
+
+        // If the phone was asleep, our data is stale: start the grace period again instead of alarming.
+        val gap = now - lastTickAt
+        lastTickAt = now
+        if (gap > tickMs * 3) {
+            for (s in states.values) s.badSince = 0L
+            return
+        }
+
         if (scanner == null && devs.isNotEmpty() && (++scanRetry % 5 == 0)) startScan()
 
         for (d in devs) {
@@ -271,7 +325,7 @@ class GuardService : Service() {
             val th = Store.THRESH[d.mode]
             val seen = seenAt[d.addr]
             val age = if (seen == null) Long.MAX_VALUE else now - seen
-            val near = age < 8000
+            val near = age < nearMs
             val r = rssi[d.addr] ?: -127.0
             val conn: Boolean? = isConnected(d.addr) ?: st.conn
             if (conn != null) {
@@ -296,34 +350,54 @@ class GuardService : Service() {
             } else {
                 // Not advertising: a connected device is in range but we cannot measure how far.
                 inRange = conn == true
-                outRange = conn != true && age > 10000
+                outRange = conn != true && age > goneMs
             }
 
             if (inRange) {
-                st.bad = 0
+                st.badSince = 0L
                 st.armed = true
                 if (st.alarmed) {
                     st.alarmed = false
                     stopAlarm()
                 }
             } else if (outRange) {
-                st.bad++
-                if (st.bad >= 3 && st.armed && !st.alarmed) {
+                if (st.badSince == 0L) st.badSince = now
+                if (st.armed && !st.alarmed && now - st.badSince >= graceMs && movedAway(d.addr)) {
                     st.alarmed = true
                     st.armed = false
-                    trigger(d)
+                    val reason = if (d.mode == 3) "LOST CONNECTION" else if (near) "SIGNAL TOO WEAK" else "OUT OF RANGE"
+                    trigger(d, reason)
                 }
             } else {
-                st.bad = 0
+                st.badSince = 0L
             }
         }
     }
 
     // ---------------------------------------------------------------- alarm
 
-    private fun trigger(d: Dev) {
+    private fun notifyConnected(d: Dev) {
+        try {
+            val open = PendingIntent.getActivity(
+                this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+            )
+            val n = Notification.Builder(this, CH_STATUS)
+                .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setContentTitle(d.name + " connected")
+                .setContentText("Connected successfully. BT Guard is protecting it.")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .setTimeoutAfter(20000)
+                .build()
+            getSystemService(NotificationManager::class.java).notify(1000 + (d.addr.hashCode() and 0xffff), n)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun trigger(d: Dev, reason: String) {
         alarmName = d.name
         alarmAddr = d.addr
+        Store.setLastAlarm(this, d.addr, System.currentTimeMillis(), reason)
         startAlarm()
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
@@ -342,24 +416,6 @@ class GuardService : Service() {
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop alarm", stopPi)
             .build()
         getSystemService(NotificationManager::class.java).notify(2, n)
-    }
-
-    private fun notifyConnected(d: Dev) {
-        try {
-            val open = PendingIntent.getActivity(
-                this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
-            )
-            val n = Notification.Builder(this, CH_STATUS)
-                .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-                .setContentTitle(d.name + " connected")
-                .setContentText("Connected successfully. BT Guard is protecting it.")
-                .setContentIntent(open)
-                .setAutoCancel(true)
-                .setTimeoutAfter(20000)
-                .build()
-            getSystemService(NotificationManager::class.java).notify(1000 + (d.addr.hashCode() and 0xffff), n)
-        } catch (e: Exception) {
-        }
     }
 
     private val autoStop = Runnable { stopAlarm() }
@@ -424,9 +480,13 @@ class GuardService : Service() {
     private fun startLocation() {
         try {
             lm.removeUpdates(locL)
-            for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+            val providers = if (saver) listOf(LocationManager.NETWORK_PROVIDER)
+            else listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            val every = if (saver) 60000L else 30000L
+            val dist = if (saver) 25f else 10f
+            for (p in providers) {
                 if (!lm.isProviderEnabled(p)) continue
-                lm.requestLocationUpdates(p, 30000L, 10f, locL, Looper.getMainLooper())
+                lm.requestLocationUpdates(p, every, dist, locL, Looper.getMainLooper())
                 val k = lm.getLastKnownLocation(p)
                 val cur = lastLoc
                 if (k != null && (cur == null || k.time > cur.time)) lastLoc = k

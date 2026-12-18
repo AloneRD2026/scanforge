@@ -57,6 +57,8 @@ class MainActivity : Activity() {
     private val lastViews = HashMap<String, TextView>()
     private val cardViews = HashMap<String, View>()
     private val cardState = HashMap<String, Boolean>()
+    private lateinit var saverBtn: TextView
+    private lateinit var saverDesc: TextView
 
     // ---------------------------------------------------------------- small helpers
 
@@ -195,6 +197,21 @@ class MainActivity : Activity() {
         root.addView(add, lp(14))
         root.addView(ghost("HOW TO USE / HELP", C_CYAN) { showHelp() }, lp(10))
 
+        // battery
+        root.addView(mono("POWER", 11f, C_MUTED), lp(28))
+        saverBtn = ghost("", C_GREEN) {
+            Store.setSaver(this, !Store.saver(this))
+            styleSaver()
+            if (Store.enabled(this)) GuardService.start(this)
+        }
+        root.addView(saverBtn, lp(8))
+        saverDesc = TextView(this)
+        saverDesc.textSize = 13f
+        saverDesc.setTextColor(C_SOFT)
+        saverDesc.setPadding(0, dp(8), 0, 0)
+        root.addView(saverDesc)
+        styleSaver()
+
         // phone setup
         root.addView(mono("PHONE SETUP", 11f, C_MUTED), lp(28))
         val tip = TextView(this)
@@ -232,6 +249,19 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun styleSaver() {
+        val on = Store.saver(this)
+        val col = if (on) C_GREEN else C_CYAN
+        saverBtn.text = if (on) "BATTERY SAVER: ON" else "BATTERY SAVER: OFF"
+        saverBtn.setTextColor(col)
+        saverBtn.background = box(if (on) C_GREENBG else Color.TRANSPARENT, col, 10)
+        saverDesc.text = if (on) {
+            "Long battery life. Checks every 5 seconds and alarms after 45 seconds away. Recommended."
+        } else {
+            "Fastest and most accurate. Keeps the phone awake with the screen off and alarms after 30 seconds. Uses more battery."
+        }
+    }
+
     private fun showHelp() {
         val steps = arrayOf(
             "1  ADD YOUR DEVICE" to "Pair your watch or tracker in your phone's Bluetooth settings first. " +
@@ -248,7 +278,10 @@ class MainActivity : Activity() {
             "6  LAST SEEN" to "Opens your maps app at the place where your phone last had the device in range.",
             "7  KEEP IT RUNNING" to "Tap ALLOW BACKGROUND, then follow the Samsung or Pixel tip under PHONE SETUP. " +
                 "Without it, your phone may stop the app when the screen is off.",
-            "GOOD TO KNOW" to "Distances are rough, walls and pockets change the signal. " +
+            "BATTERY SAVER" to "ON (default): long battery life, checks every 5 seconds, alarm after 45 seconds away. " +
+                "OFF: faster and more accurate, but keeps the phone awake and uses more battery.\n" +
+                "Each card shows LAST ALARM with the time and the reason, which helps if an alarm seems wrong.",
+            "GOOD TO KNOW" to"Distances are rough, walls and pockets change the signal. " +
                 "Keep Bluetooth and Location switched on."
         )
         val body = LinearLayout(this)
@@ -377,10 +410,14 @@ class MainActivity : Activity() {
     }
 
     private fun lastSeenText(d: Dev): String {
-        val ls = Store.lastSeen(this, d.addr) ?: return "LAST WITH YOU: NOT YET"
-        return "LAST WITH YOU: " + DateUtils.getRelativeTimeSpanString(
-            ls.third, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS
-        )
+        val ls = Store.lastSeen(this, d.addr)
+        var s = if (ls == null) "LAST WITH YOU: NOT YET" else "LAST WITH YOU: " +
+            DateUtils.getRelativeTimeSpanString(ls.third, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+        val al = Store.lastAlarm(this, d.addr)
+        if (al != null) {
+            s += "\nLAST ALARM: " + android.text.format.DateFormat.format("HH:mm", al.first) + "  " + al.second
+        }
+        return s
     }
 
     // ---------------------------------------------------------------- device cards

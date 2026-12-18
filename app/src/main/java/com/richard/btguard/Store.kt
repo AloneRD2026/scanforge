@@ -32,6 +32,26 @@ object Store {
         sp(c).edit().putBoolean("on", v).apply()
     }
 
+    /** Battery saver is ON by default: slower checks and low-power scanning. */
+    fun saver(c: Context): Boolean = sp(c).getBoolean("saver", true)
+
+    fun setSaver(c: Context, v: Boolean) {
+        sp(c).edit().putBoolean("saver", v).apply()
+    }
+
+    fun setLastAlarm(c: Context, addr: String, time: Long, reason: String) {
+        sp(c).edit().putString("al_$addr", "$time|$reason").apply()
+    }
+
+    /** Returns (time in ms, reason) of the last alarm for this device, or null. */
+    fun lastAlarm(c: Context, addr: String): Pair<Long, String>? {
+        val s = sp(c).getString("al_$addr", null) ?: return null
+        val p = s.split("|")
+        if (p.size != 2) return null
+        val t = p[0].toLongOrNull() ?: return null
+        return Pair(t, p[1])
+    }
+
     fun helpSeen(c: Context): Boolean = sp(c).getBoolean("help_seen", false)
 
     fun setHelpSeen(c: Context) {
