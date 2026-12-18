@@ -285,11 +285,14 @@ class MainActivity : Activity() {
 
             val st = statusViews[d.addr]
             if (st != null) {
+                val since = GuardService.connectedAt[d.addr]
+                val sinceTxt = if (since == null) "" else " since " + android.text.format.DateFormat.format("HH:mm", since)
                 if (m != null && r != null) {
-                    st.text = "SIGNAL " + r.toInt() + " dBm   ~" + "%.1f".format(m) + " m"
+                    val pre = if (GuardService.linked[d.addr] == true) "CONNECTED" + sinceTxt + "\n" else ""
+                    st.text = pre + "SIGNAL " + r.toInt() + " dBm   ~" + "%.1f".format(m) + " m"
                     st.setTextColor(C_GREEN)
                 } else if (GuardService.linked[d.addr] == true) {
-                    st.text = "LINKED   distance unavailable"
+                    st.text = "CONNECTED" + sinceTxt + "\ndistance unavailable"
                     st.setTextColor(C_CYAN)
                 } else {
                     st.text = "NO SIGNAL"

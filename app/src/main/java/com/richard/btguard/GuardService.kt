@@ -40,6 +40,7 @@ class GuardService : Service() {
         const val ACTION_STOP_ALARM = "com.richard.btguard.STOP_ALARM"
         private const val CH_ONGOING = "ongoing"
         private const val CH_ALERT = "alert"
+        private const val CH_STATUS = "status"
 
         /** Smoothed signal strength (dBm) per device address, read by the Find screen. */
         val rssi = ConcurrentHashMap<String, Double>()
@@ -58,6 +59,9 @@ class GuardService : Service() {
         /** Last known connection state per device address. */
         val linked = ConcurrentHashMap<String, Boolean>()
 
+        /** Time (ms since epoch) each device last became connected. */
+        val connectedAt = ConcurrentHashMap<String, Long>()
+
         fun start(c: Context) {
             c.startForegroundService(Intent(c, GuardService::class.java))
         }
@@ -72,6 +76,7 @@ class GuardService : Service() {
         var alarmed = false
         var bad = 0            // consecutive "too far" checks
         var conn: Boolean? = null
+        var wasConn: Boolean? = null
     }
 
     private val states = HashMap<String, St>()
@@ -101,6 +106,9 @@ class GuardService : Service() {
         val alert = NotificationChannel(CH_ALERT, "Left-behind alerts", NotificationManager.IMPORTANCE_HIGH)
         alert.setSound(null, null) // the service plays its own alarm sound
         nm.createNotificationChannel(alert)
+        val status = NotificationChannel(CH_STATUS, "Connection status", NotificationManager.IMPORTANCE_DEFAULT)
+        status.setSound(null, null)
+        nm.createNotificationChannel(status)
 
         val f = IntentFilter()
         f.addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
@@ -266,7 +274,16 @@ class GuardService : Service() {
             val near = age < 8000
             val r = rssi[d.addr] ?: -127.0
             val conn: Boolean? = isConnected(d.addr) ?: st.conn
-            if (conn != null) linked[d.addr] = conn
+            if (conn != null) {
+                linked[d.addr] = conn
+                if (conn && st.wasConn != true) {
+                    connectedAt[d.addr] = System.currentTimeMillis()
+                    notifyConnected(d)
+                } else if (!conn) {
+                    connectedAt.remove(d.addr)
+                }
+                st.wasConn = conn
+            }
 
             val inRange: Boolean
             val outRange: Boolean
@@ -325,6 +342,24 @@ class GuardService : Service() {
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop alarm", stopPi)
             .build()
         getSystemService(NotificationManager::class.java).notify(2, n)
+    }
+
+    private fun notifyConnected(d: Dev) {
+        try {
+            val open = PendingIntent.getActivity(
+                this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+            )
+            val n = Notification.Builder(this, CH_STATUS)
+                .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setContentTitle(d.name + " connected")
+                .setContentText("Connected successfully. BT Guard is protecting it.")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .setTimeoutAfter(20000)
+                .build()
+            getSystemService(NotificationManager::class.java).notify(1000 + (d.addr.hashCode() and 0xffff), n)
+        } catch (e: Exception) {
+        }
     }
 
     private val autoStop = Runnable { stopAlarm() }
