@@ -281,7 +281,7 @@ class MainActivity : Activity() {
             "BATTERY SAVER" to "ON (default): long battery life, checks every 5 seconds, alarm after 45 seconds away. " +
                 "OFF: faster and more accurate, but keeps the phone awake and uses more battery.\n" +
                 "Each card shows LAST ALARM with the time and the reason, which helps if an alarm seems wrong.",
-            "GOOD TO KNOW" to"Distances are rough, walls and pockets change the signal. " +
+            "GOOD TO KNOW" to "Distances are rough, walls and pockets change the signal. " +
                 "Keep Bluetooth and Location switched on."
         )
         val body = LinearLayout(this)
