@@ -52,6 +52,13 @@ object Store {
         return Pair(t, p[1])
     }
 
+    /** Movement check is OFF by default so an alarm rings as soon as the delay has passed. */
+    fun moveCheck(c: Context): Boolean = sp(c).getBoolean("movecheck", false)
+
+    fun setMoveCheck(c: Context, v: Boolean) {
+        sp(c).edit().putBoolean("movecheck", v).apply()
+    }
+
     fun theme(c: Context): Int = sp(c).getInt("theme", 0)
 
     fun setTheme(c: Context, i: Int) {

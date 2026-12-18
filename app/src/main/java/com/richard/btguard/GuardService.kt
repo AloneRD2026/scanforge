@@ -60,6 +60,9 @@ class GuardService : Service() {
         /** Last known connection state per device address. */
         val linked = ConcurrentHashMap<String, Boolean>()
 
+        /** Plain-words reason for the alarm state of each device, shown on its card. */
+        val alarmStatus = ConcurrentHashMap<String, String>()
+
         /** Time (ms since epoch) each device last became connected. */
         val connectedAt = ConcurrentHashMap<String, Long>()
 
@@ -93,6 +96,7 @@ class GuardService : Service() {
     private var wl: PowerManager.WakeLock? = null
     private var lastTickAt = 0L
     private var saver = true
+    private var moveCheck = false
     private lateinit var lm: LocationManager
 
     private val tickMs: Long get() = if (saver) 5000L else 2000L
@@ -141,6 +145,7 @@ class GuardService : Service() {
         devs = Store.devices(this)
         states.keys.retainAll(devs.map { it.addr }.toSet())
         saver = Store.saver(this)
+        moveCheck = Store.moveCheck(this)
         applyPower()
         startScan()
         startLocation()
@@ -269,6 +274,7 @@ class GuardService : Service() {
      * When location is unknown, old or too rough (indoors), this returns true and only the delay applies.
      */
     private fun movedAway(addr: String): Boolean {
+        if (!moveCheck) return true
         val l = lastLoc ?: return true
         if (System.currentTimeMillis() - l.time > 120000) return true
         if (l.hasAccuracy() && l.accuracy > 30f) return true
@@ -369,6 +375,7 @@ class GuardService : Service() {
                 outRange = conn != true && age > goneMs
             }
 
+            var status = ""
             if (inRange) {
                 st.badSince = 0L
                 st.armed = true
@@ -376,17 +383,34 @@ class GuardService : Service() {
                     st.alarmed = false
                     stopAlarm()
                 }
+                status = "ARMED: rings " + (graceMs / 1000) + " s after it leaves"
             } else if (outRange) {
                 if (st.badSince == 0L) st.badSince = now
-                if (st.armed && !st.alarmed && now - st.badSince >= graceMs && movedAway(d.addr)) {
-                    st.alarmed = true
-                    st.armed = false
-                    val reason = if (d.mode == 3) "LOST CONNECTION" else if (near) "SIGNAL TOO WEAK" else "OUT OF RANGE"
-                    trigger(d, reason)
+                val waited = now - st.badSince
+                if (st.armed && !st.alarmed && waited >= graceMs) {
+                    if (movedAway(d.addr)) {
+                        st.alarmed = true
+                        st.armed = false
+                        val reason = if (d.mode == 3) "LOST CONNECTION" else if (near) "SIGNAL TOO WEAK" else "OUT OF RANGE"
+                        trigger(d, reason)
+                        status = "ALARM RINGING"
+                    } else {
+                        status = "WAITING: move 10 m away, or turn MOVEMENT CHECK off"
+                    }
+                } else if (st.alarmed) {
+                    status = "ALARM RANG: bring the device back to reset"
+                } else if (st.armed) {
+                    status = "LEAVING: alarm in " + ((graceMs - waited) / 1000 + 1) + " s"
+                } else {
+                    status = "NOT ARMED: connect the device first"
                 }
             } else {
                 st.badSince = 0L
+                status = if (st.alarmed) "ALARM RANG: bring the device back to reset"
+                else if (st.armed) "ARMED: distance unclear"
+                else "NOT ARMED: waiting to see the device in range"
             }
+            alarmStatus[d.addr] = status
         }
     }
 
@@ -439,26 +463,7 @@ class GuardService : Service() {
 
     private fun startAlarm() {
         stopSound()
-        try {
-            val am = getSystemService(AudioManager::class.java)
-            am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
-        } catch (e: Exception) {}
-        try {
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            val mp = MediaPlayer()
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-            mp.setDataSource(this, uri)
-            mp.isLooping = true
-            mp.prepare()
-            mp.start()
-            player = mp
-        } catch (e: Exception) {}
+        Siren.start(this)
         try {
             vib = getSystemService(Vibrator::class.java)
             vib?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 700, 400), 0))
@@ -468,6 +473,7 @@ class GuardService : Service() {
     }
 
     private fun stopSound() {
+        Siren.stop()
         try { player?.stop() } catch (e: Exception) {}
         try { player?.release() } catch (e: Exception) {}
         player = null

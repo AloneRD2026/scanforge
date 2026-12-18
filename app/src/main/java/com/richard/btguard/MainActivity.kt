@@ -60,6 +60,9 @@ class MainActivity : Activity() {
     private val cardState = HashMap<String, Boolean>()
     private lateinit var saverBtn: TextView
     private lateinit var saverDesc: TextView
+    private lateinit var moveBtn: TextView
+    private lateinit var moveDesc: TextView
+    private val alarmViews = HashMap<String, TextView>()
 
     // ---------------------------------------------------------------- small helpers
 
@@ -215,6 +218,7 @@ class MainActivity : Activity() {
         root.addView(ghost("HOW TO USE / HELP", C_CYAN) { showHelp() }, lp(10))
 
         root.addView(ghost("CONNECTION REPORT", C_CYAN) { showReport() }, lp(10))
+        root.addView(ghost("TEST ALARM SOUND", C_AMBER) { testAlarm() }, lp(10))
 
         // theme
         root.addView(mono("THEME", 11f, C_MUTED), lp(28))
@@ -252,6 +256,19 @@ class MainActivity : Activity() {
         root.addView(saverDesc)
         styleSaver()
 
+        moveBtn = ghost("", C_GREEN) {
+            Store.setMoveCheck(this, !Store.moveCheck(this))
+            styleMove()
+            if (Store.enabled(this)) GuardService.start(this)
+        }
+        root.addView(moveBtn, lp(14))
+        moveDesc = TextView(this)
+        moveDesc.textSize = 13f
+        moveDesc.setTextColor(C_SOFT)
+        moveDesc.setPadding(0, dp(8), 0, 0)
+        root.addView(moveDesc)
+        styleMove()
+
         // phone setup
         root.addView(mono("PHONE SETUP", 11f, C_MUTED), lp(28))
         val tip = TextView(this)
@@ -286,6 +303,25 @@ class MainActivity : Activity() {
         if (!Store.helpSeen(this)) {
             Store.setHelpSeen(this)
             h.postDelayed({ if (!isFinishing) showHelp() }, 600)
+        }
+    }
+
+    private fun testAlarm() {
+        Siren.start(this)
+        toast("Playing the siren for 5 seconds. If you hear nothing, raise the Alarm volume and check Do Not Disturb.")
+        h.postDelayed({ if (GuardService.alarmName == null) Siren.stop() }, 5000)
+    }
+
+    private fun styleMove() {
+        val on = Store.moveCheck(this)
+        val col = if (on) C_GREEN else C_CYAN
+        moveBtn.text = if (on) "MOVEMENT CHECK: ON" else "MOVEMENT CHECK: OFF"
+        moveBtn.setTextColor(col)
+        moveBtn.background = box(if (on) C_GREENBG else Color.TRANSPARENT, col, 10)
+        moveDesc.text = if (on) {
+            "Alarm only if your phone has moved 10 m or more away. Fewer false alarms, but testing at your desk will not ring."
+        } else {
+            "Alarm as soon as the device has been gone for the delay time. Best for testing."
         }
     }
 
@@ -329,6 +365,10 @@ class MainActivity : Activity() {
             "WATCH GPS" to "A Bluetooth app cannot read a watch's own GPS. The button opens Google Find Hub or Samsung SmartThings Find, " +
                 "which can show the watch's GPS location if it has GPS or LTE and is set up there. " +
                 "LAST SEEN always works: it shows where your phone was when it last had the device.",
+            "TEST ALARM" to "Plays the siren for 5 seconds so you can check the sound. The siren is built into the app, so it works even if your ringtone is silent. " +
+                "Do Not Disturb or a very low Alarm volume can still mute it.",
+            "ALARM STATUS" to "Each card says why the alarm is not ringing yet: NOT ARMED (the device must be seen connected first), " +
+                "ARMED, LEAVING (countdown), or WAITING (movement check is on and you have not moved 10 m).",
             "GOOD TO KNOW" to "Distances are rough, walls and pockets change the signal. " +
                 "Keep Bluetooth and Location switched on."
         )
@@ -443,6 +483,13 @@ class MainActivity : Activity() {
             }
             val lv = lastViews[d.addr]
             if (lv != null) lv.text = lastSeenText(d)
+
+            val av = alarmViews[d.addr]
+            if (av != null) {
+                val s = if (!GuardService.running) "OFF, tap OFFLINE to arm" else (GuardService.alarmStatus[d.addr] ?: "starting...")
+                av.text = "ALARM STATUS: " + s
+                av.setTextColor(if (s.startsWith("ARMED")) C_GREEN else if (s.startsWith("ALARM")) C_RED else C_AMBER)
+            }
         }
         radar.dots = dots
 
@@ -474,6 +521,7 @@ class MainActivity : Activity() {
         cards.removeAllViews()
         statusViews.clear()
         lastViews.clear()
+        alarmViews.clear()
         cardViews.clear()
         cardState.clear()
         val devs = Store.devices(this)
@@ -507,6 +555,11 @@ class MainActivity : Activity() {
         st.setPadding(0, dp(2), 0, 0)
         c.addView(st)
         statusViews[d.addr] = st
+
+        val alv = mono("ALARM STATUS: ...", 11f, C_MUTED)
+        alv.setPadding(0, dp(2), 0, 0)
+        c.addView(alv)
+        alarmViews[d.addr] = alv
 
         val last = mono(lastSeenText(d), 11f, C_MUTED)
         last.setPadding(0, dp(2), 0, dp(12))
