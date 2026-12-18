@@ -7,6 +7,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
@@ -138,6 +141,7 @@ class GuardService : Service() {
         initTts()
         lastTickAt = SystemClock.elapsedRealtime()
         h.postDelayed(tick, tickMs)
+        h.postDelayed(rssiLoop, 3000)
     }
 
     override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
@@ -161,6 +165,7 @@ class GuardService : Service() {
         running = false
         h.removeCallbacksAndMessages(null)
         stopScan()
+        for (a in gatts.keys.toList()) closeGatt(a)
         try { unregisterReceiver(acl) } catch (e: Exception) {}
         try { lm.removeUpdates(locL) } catch (e: Exception) {}
         try { if (wl?.isHeld == true) wl?.release() } catch (e: Exception) {}
@@ -479,6 +484,83 @@ class GuardService : Service() {
     private var alarmActive = false
     private var alarmDevName = ""
 
+    private var alarmStartAt = 0L
+
+    /** Gentle starts quiet and rises slowly to half volume; normal rises to full; loud is full at once. */
+    private fun currentGain(): Float {
+        val sec = (SystemClock.elapsedRealtime() - alarmStartAt) / 1000f
+        return when (Store.level(this)) {
+            0 -> minOf(0.5f, 0.10f + 0.015f * sec)
+            1 -> minOf(1f, 0.4f + 0.03f * sec)
+            else -> 1f
+        }
+    }
+
+    private val ramp = object : Runnable {
+        override fun run() {
+            if (!alarmActive) return
+            Siren.gain = currentGain()
+            h.postDelayed(this, 3000)
+        }
+    }
+
+    // ---------------------------------------------------------------- distance of connected devices
+
+    private val gatts = ConcurrentHashMap<String, BluetoothGatt>()
+    private val gattTry = HashMap<String, Long>()
+
+    private val gattCb = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                try { g.readRemoteRssi() } catch (e: Exception) {}
+            } else {
+                val a = g.device.address
+                h.post { closeGatt(a) }
+            }
+        }
+
+        override fun onReadRemoteRssi(g: BluetoothGatt, rssi: Int, status: Int) {
+            if (status == BluetoothGatt.GATT_SUCCESS) onSeen(g.device.address, rssi)
+        }
+    }
+
+    private fun closeGatt(addr: String) {
+        val g = gatts.remove(addr) ?: return
+        try { g.disconnect() } catch (e: Exception) {}
+        try { g.close() } catch (e: Exception) {}
+    }
+
+    /** A connected watch stops advertising, so ask the live connection for its signal strength instead. */
+    private val rssiLoop = object : Runnable {
+        override fun run() {
+            try {
+                val now = SystemClock.elapsedRealtime()
+                for (d in devs) {
+                    if (d.mode == 3) continue
+                    val g = gatts[d.addr]
+                    if (linked[d.addr] != true) {
+                        if (g != null) closeGatt(d.addr)
+                        continue
+                    }
+                    if (g == null) {
+                        if (now - (gattTry[d.addr] ?: 0L) > 30000L) {
+                            gattTry[d.addr] = now
+                            val ad = BluetoothAdapter.getDefaultAdapter()
+                            if (ad != null && ad.isEnabled) {
+                                val gg = ad.getRemoteDevice(d.addr).connectGatt(this@GuardService, false, gattCb, BluetoothDevice.TRANSPORT_LE)
+                                if (gg != null) gatts[d.addr] = gg
+                            }
+                        }
+                    } else {
+                        g.readRemoteRssi()
+                    }
+                }
+            } catch (e: Exception) {
+            }
+            h.postDelayed(this, if (saver) 3000L else 1500L)
+        }
+    }
+
     private fun initTts() {
         try {
             tts = TextToSpeech(applicationContext) { status ->
@@ -513,10 +595,15 @@ class GuardService : Service() {
         alarmDevName = name
         try {
             vib = getSystemService(Vibrator::class.java)
-            vib?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 700, 400), 0))
+            val pat = if (Store.level(this) == 0) longArrayOf(0, 250, 1800) else longArrayOf(0, 700, 400)
+            vib?.vibrate(VibrationEffect.createWaveform(pat, 0))
         } catch (e: Exception) {}
+        alarmStartAt = SystemClock.elapsedRealtime()
+        Siren.gain = currentGain()
         h.removeCallbacks(autoStop)
         h.postDelayed(autoStop, 90000)
+        h.removeCallbacks(ramp)
+        h.postDelayed(ramp, 3000)
         runCycle()
     }
 
@@ -525,14 +612,14 @@ class GuardService : Service() {
         val sound = Store.sound(this)
         val voice = Store.voiceOn(this) && ttsReady
         if (!voice) {
-            Siren.start(this, if (sound == 3) 0 else sound)
+            Siren.start(this, if (sound == 3) 4 else sound, currentGain())
             return
         }
         if (sound == 3) {
             speakNow()
             return
         }
-        Siren.start(this, sound)
+        Siren.start(this, sound, currentGain())
         h.removeCallbacks(speakStep)
         h.postDelayed(speakStep, 5000)
     }
@@ -542,6 +629,7 @@ class GuardService : Service() {
             Siren.maxVolume(this)
             val p = Bundle()
             p.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_ALARM)
+            p.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, maxOf(0.3f, currentGain()))
             tts?.speak(Store.message(this, alarmDevName), TextToSpeech.QUEUE_FLUSH, p, "msg")
             h.removeCallbacks(cycle)
             h.postDelayed(cycle, 10000) // safety net if the voice never reports it finished
@@ -560,6 +648,7 @@ class GuardService : Service() {
         alarmActive = false
         h.removeCallbacks(cycle)
         h.removeCallbacks(speakStep)
+        h.removeCallbacks(ramp)
         Siren.stop()
         try { tts?.stop() } catch (e: Exception) {}
         try { vib?.cancel() } catch (e: Exception) {}

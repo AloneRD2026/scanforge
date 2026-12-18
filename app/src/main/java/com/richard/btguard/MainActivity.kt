@@ -311,7 +311,7 @@ class MainActivity : Activity() {
     private fun testAlarm() {
         val sound = Store.sound(this)
         val name = Store.devices(this).firstOrNull()?.name ?: "your device"
-        if (sound != 3) Siren.start(this, sound) else Siren.maxVolume(this)
+        if (sound != 3) Siren.start(this, sound, if (Store.level(this) == 0) 0.5f else 1f) else Siren.maxVolume(this)
         toast("Testing your alarm. If you hear nothing, raise the Alarm volume and check Do Not Disturb.")
         h.postDelayed({
             if (GuardService.alarmName == null) {
@@ -490,7 +490,7 @@ class MainActivity : Activity() {
                     st.text = pre + "SIGNAL " + r.toInt() + " dBm   ~" + "%.1f".format(m) + " m"
                     st.setTextColor(C_GREEN)
                 } else if (lk) {
-                    val tip = if (d.mode < 3) "\nTip: choose LINK, a connected device hides its signal." else ""
+                    val tip = if (d.mode != 3) "\nReading distance from the live connection..." else ""
                     st.text = "CONNECTED" + sinceTxt + tip
                     st.setTextColor(C_GREEN)
                 } else {
@@ -585,10 +585,12 @@ class MainActivity : Activity() {
 
         val chips = LinearLayout(this)
         chips.orientation = LinearLayout.HORIZONTAL
-        val labels = arrayOf("2 M", "5 M", "12 M", "LINK")
-        for (i in labels.indices) {
+        val labels = arrayOf("2 M", "4 M", "10 M", "12 M", "15 M", "LINK")
+        val modeOf = intArrayOf(0, 1, 4, 2, 5, 3)
+        for (k in labels.indices) {
+            val i = modeOf[k]
             val on = d.mode == i
-            val chip = mono(labels[i], 12f, if (on) C_CYAN else C_MUTED)
+            val chip = mono(labels[k], 11f, if (on) C_CYAN else C_MUTED)
             chip.gravity = Gravity.CENTER
             chip.setPadding(dp(4), dp(10), dp(4), dp(10))
             chip.background = box(Color.TRANSPARENT, if (on) C_CYAN else C_LINE, 8)
@@ -598,17 +600,17 @@ class MainActivity : Activity() {
                 if (Store.enabled(this)) GuardService.start(this)
                 refresh()
             }
-            addW(chips, chip, i == 0)
+            addW(chips, chip, k == 0)
         }
         c.addView(chips)
 
-        val hint = mono("Alert me when I am farther than this. LINK = only when it disconnects.", 10f, C_MUTED)
+        val hint = mono("Siren and voice start when the device is farther than this. Distance is an estimate. LINK = only when it disconnects.", 10f, C_MUTED)
         hint.setPadding(0, dp(6), 0, dp(12))
         c.addView(hint)
 
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
-        addW(row, ghost("LOCATE", C_CYAN) { finder(d) }, true)
+        addW(row, ghost("LIVE", C_CYAN) { finder(d) }, true)
         addW(row, ghost("SHOW ON MAP", C_GREEN, Color.TRANSPARENT, C_GREEN) { showMap(d) })
         addW(row, ghost("REMOVE", C_LINE, Color.TRANSPARENT, C_RED) {
             Store.saveDevices(this, Store.devices(this).filter { it.addr != d.addr })
@@ -768,7 +770,7 @@ class MainActivity : Activity() {
             .setTitle("Pick your device")
             .setItems(labels) { _, i ->
                 val (addr, name) = items[i]
-                val mode = if (addr in bonded) 3 else 1
+                val mode = if (addr in bonded) 4 else 4
                 Store.saveDevices(this, Store.devices(this) + Dev(addr, name, mode))
                 if (Store.enabled(this)) GuardService.start(this)
                 refresh()
@@ -793,8 +795,14 @@ class MainActivity : Activity() {
         tv.setPadding(0, dp(8), 0, dp(8))
         body.addView(tv, lp())
 
+        val posTv = mono("", 11f, C_SOFT)
+        posTv.gravity = Gravity.CENTER
+        body.addView(posTv, lp())
+        body.addView(ghost("SHOW ON MAP", C_GREEN, Color.TRANSPARENT, C_GREEN) { showMap(d) }, lp(8))
+
         val tone = ToneGenerator(AudioManager.STREAM_ALARM, 100)
         var alive = true
+        var prevM = -1f
 
         val loop = object : Runnable {
             override fun run() {
@@ -811,15 +819,18 @@ class MainActivity : Activity() {
                     val m = Math.pow(10.0, (-59.0 - r) / 25.0).toFloat()
                     fr.dots = listOf(RadarDot(d.name.take(12).uppercase(), m, 40f))
                     val hint = if (r > -60) "VERY CLOSE" else if (r > -75) "GETTING WARMER" else "COLD"
-                    tv.text = r.toInt().toString() + " dBm   ~" + "%.1f".format(m) + " m\n" + hint
+                    val trend = if (prevM < 0f || Math.abs(m - prevM) < 0.4f) "" else if (m < prevM) "   CLOSER" else "   FARTHER"
+                    prevM = m
+                    tv.text = "~" + "%.1f".format(m) + " m" + trend + "\n" + r.toInt().toString() + " dBm   " + hint
                     try { tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120) } catch (e: Exception) {}
                     next = (150 + (-r - 40).coerceIn(0.0, 60.0) * 14).toLong()
                 }
+                posTv.text = livePosText(d)
                 h.postDelayed(this, next)
             }
         }
         dialog()
-            .setTitle("Locating " + d.name)
+            .setTitle("Live: " + d.name)
             .setView(body)
             .setPositiveButton("Close", null)
             .setOnDismissListener {

@@ -37,6 +37,38 @@ internal fun MainActivity.chip(label: String, on: Boolean, f: () -> Unit): TextV
     return v
 }
 
+/** Phone position now, the device's last known spot, and the GPS distance between them. */
+internal fun MainActivity.livePosText(d: Dev): String {
+    var phone: Location? = null
+    if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)) {
+                val k = lm.getLastKnownLocation(p)
+                val cur = phone
+                if (k != null && (cur == null || k.time > cur.time)) phone = k
+            }
+        } catch (e: Exception) {
+        }
+    }
+    val sb = StringBuilder()
+    val ph = phone
+    if (ph != null) sb.append("PHONE  " + "%.5f".format(ph.latitude) + ", " + "%.5f".format(ph.longitude) + "\n")
+    else sb.append("PHONE  position unknown\n")
+    val ls = Store.lastSeen(this, d.addr)
+    if (ls != null) {
+        sb.append("DEVICE LAST WITH YOU  " + "%.5f".format(ls.first) + ", " + "%.5f".format(ls.second) + "\n")
+        if (ph != null) {
+            val res = FloatArray(1)
+            Location.distanceBetween(ls.first, ls.second, ph.latitude, ph.longitude, res)
+            sb.append("PHONE IS " + res[0].toInt() + " m FROM THAT SPOT")
+        }
+    } else {
+        sb.append("DEVICE SPOT  saved while it is in range")
+    }
+    return sb.toString()
+}
+
 private fun MainActivity.note(t: String): TextView {
     val v = TextView(this)
     v.text = t
@@ -106,6 +138,12 @@ internal fun MainActivity.addAlarmSettings(root: LinearLayout) {
     root.addView(delayBox, lp(8))
     fillDelay(delayBox)
 
+    root.addView(mono("ALARM STRENGTH", 11f, C_MUTED), lp(28))
+    val levelBox = LinearLayout(this)
+    levelBox.orientation = LinearLayout.VERTICAL
+    root.addView(levelBox, lp(8))
+    fillLevel(levelBox)
+
     root.addView(mono("ALARM SOUND", 11f, C_MUTED), lp(28))
     val soundBox = LinearLayout(this)
     soundBox.orientation = LinearLayout.VERTICAL
@@ -157,21 +195,41 @@ private fun MainActivity.askCustomDelay(c: LinearLayout) {
         .show()
 }
 
+private fun MainActivity.fillLevel(c: LinearLayout) {
+    c.removeAllViews()
+    val cur = Store.level(this)
+    val labels = arrayOf("GENTLE", "NORMAL", "LOUD")
+    val row = LinearLayout(this)
+    row.orientation = LinearLayout.HORIZONTAL
+    for (i in labels.indices) {
+        addW(row, chip(labels[i], cur == i) {
+            Store.setLevel(this, i)
+            fillLevel(c)
+        }, i == 0)
+    }
+    c.addView(row)
+    c.addView(note("GENTLE starts quiet and slowly gets louder, up to half volume. NORMAL rises to full volume. LOUD is full volume at once."))
+}
+
 private fun MainActivity.fillSound(c: LinearLayout) {
     c.removeAllViews()
     val cur = Store.sound(this)
-    val labels = arrayOf("SIREN WAIL", "FAST SIREN", "BEEP BEEP", "VOICE ONLY")
-    for (r in 0..1) {
+    val labels = arrayOf("SOFT CHIME", "SIREN WAIL", "FAST SIREN", "BEEP BEEP", "VOICE ONLY")
+    val ids = intArrayOf(4, 0, 1, 2, 3)
+    var r = 0
+    while (r < labels.size) {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         for (k in 0..1) {
-            val i = r * 2 + k
-            addW(row, chip(labels[i], cur == i) {
-                Store.setSound(this, i)
+            val j = r + k
+            if (j >= labels.size) break
+            addW(row, chip(labels[j], cur == ids[j]) {
+                Store.setSound(this, ids[j])
                 fillSound(c)
             }, k == 0)
         }
         c.addView(row, lp(if (r == 0) 0 else 8))
+        r += 2
     }
     c.addView(note("Tap TEST ALARM SOUND near the top to hear your choice."))
 }

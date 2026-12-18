@@ -2,21 +2,21 @@ package com.richard.btguard
 
 import android.content.Context
 
-/** A watched device. mode: 0 = near, 1 = medium, 2 = far, 3 = only when disconnected */
+/** A watched device. mode: 0 = 2 m, 1 = 4 m, 2 = 12 m, 3 = only when disconnected, 4 = 10 m, 5 = 15 m */
 data class Dev(val addr: String, val name: String, val mode: Int)
 
 object Store {
-    val MODES = arrayOf("Near (~2 m)", "Medium (~5 m)", "Far (~12 m)", "Only when disconnected")
+    val MODES = arrayOf("2 m", "4 m", "12 m", "Only when disconnected", "10 m", "15 m")
 
     // Signal-strength (dBm) below which the device counts as "too far" for each mode.
-    val THRESH = intArrayOf(-68, -78, -88, -100)
+    val THRESH = intArrayOf(-67, -74, -86, -100, -84, -89)
 
     private fun sp(c: Context) = c.getSharedPreferences("btguard", Context.MODE_PRIVATE)
 
     fun devices(c: Context): List<Dev> =
         (sp(c).getString("devs", "") ?: "").split("\n").mapNotNull { line ->
             val p = line.split("|")
-            if (p.size == 3) Dev(p[0], p[1], p[2].toIntOrNull()?.coerceIn(0, 3) ?: 1) else null
+            if (p.size == 3) Dev(p[0], p[1], p[2].toIntOrNull()?.coerceIn(0, 5) ?: 4) else null
         }
 
     fun saveDevices(c: Context, list: List<Dev>) {
@@ -60,10 +60,17 @@ object Store {
     }
 
     /** 0 = siren wail, 1 = fast siren, 2 = beep beep, 3 = voice only */
-    fun sound(c: Context): Int = sp(c).getInt("sound", 0)
+    fun sound(c: Context): Int = sp(c).getInt("sound", 4)
 
     fun setSound(c: Context, v: Int) {
         sp(c).edit().putInt("sound", v).apply()
+    }
+
+    /** 0 = gentle (quiet, rises slowly), 1 = normal, 2 = loud */
+    fun level(c: Context): Int = sp(c).getInt("level", 0)
+
+    fun setLevel(c: Context, v: Int) {
+        sp(c).edit().putInt("level", v).apply()
     }
 
     fun voiceOn(c: Context): Boolean = sp(c).getBoolean("voice", true)

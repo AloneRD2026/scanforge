@@ -19,6 +19,10 @@ object Siren {
     @Volatile
     private var running = false
 
+    /** 0.0 to 1.0, can be changed while playing so the alarm can start soft and rise. */
+    @Volatile
+    var gain = 1f
+
     fun maxVolume(c: Context) {
         try {
             val am = c.getSystemService(AudioManager::class.java)
@@ -28,7 +32,8 @@ object Siren {
     }
 
     @Synchronized
-    fun start(c: Context, mode: Int = 0) {
+    fun start(c: Context, mode: Int = 0, startGain: Float = gain) {
+        gain = startGain
         stop()
         maxVolume(c)
         try {
@@ -65,7 +70,14 @@ object Siren {
                         for (i in buf.indices) {
                             val sec = n / rate.toDouble()
                             var v: Double
-                            if (mode == 2) {
+                            if (mode == 4) {
+                                val seg = sec % 1.6
+                                val f = if (seg < 0.8) 659.0 else 523.0
+                                val tt = if (seg < 0.8) seg else seg - 0.8
+                                val env = Math.exp(-4.0 * tt) * minOf(1.0, tt / 0.02)
+                                phase += 2 * PI * f / rate
+                                v = env * sin(phase)
+                            } else if (mode == 2) {
                                 phase += 2 * PI * 1000.0 / rate
                                 v = if ((sec % 0.5) < 0.25) sin(phase) else 0.0
                             } else {
@@ -77,7 +89,7 @@ object Siren {
                                 v = (sin(phase) + 0.5 * sin(2 * phase)) / 1.5
                             }
                             if (phase > 2 * PI) phase -= 2 * PI
-                            buf[i] = (v * 32000).toInt().toShort()
+                            buf[i] = (v * 32000 * gain).toInt().toShort()
                             n++
                         }
                         t.write(buf, 0, buf.size)
