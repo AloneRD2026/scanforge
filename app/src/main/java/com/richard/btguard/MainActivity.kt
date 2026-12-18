@@ -139,10 +139,10 @@ class MainActivity : Activity() {
         pill = mono("OFFLINE", 12f, C_MUTED)
         pill.setPadding(dp(14), dp(8), dp(14), dp(8))
         pill.setOnClickListener { toggle() }
-        val helpBtn = mono("?", 15f, C_SOFT)
+        val helpBtn = mono("HELP", 12f, C_TEXT)
         helpBtn.gravity = Gravity.CENTER
         helpBtn.setPadding(dp(14), dp(8), dp(14), dp(8))
-        helpBtn.background = box(Color.TRANSPARENT, C_LINE, 18)
+        helpBtn.background = box(Color.TRANSPARENT, C_SOFT, 18)
         helpBtn.setOnClickListener { showHelp() }
         val helpLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         helpLp.rightMargin = dp(8)
@@ -193,6 +193,7 @@ class MainActivity : Activity() {
         val add = ghost("+ ADD DEVICE", C_MUTED) { ensurePerms { pickDevice() } }
         add.background = box(Color.TRANSPARENT, C_MUTED, 12, true)
         root.addView(add, lp(14))
+        root.addView(ghost("HOW TO USE / HELP", C_CYAN) { showHelp() }, lp(10))
 
         // phone setup
         root.addView(mono("PHONE SETUP", 11f, C_MUTED), lp(28))
